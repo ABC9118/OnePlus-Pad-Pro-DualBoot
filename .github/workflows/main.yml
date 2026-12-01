@@ -19,7 +19,7 @@ on:
           - '26.04'
           - '24.04'
       kernel_mode:
-        description: 'build=重新编内核；reuse=复用已有 run 的 kernel artifact'
+        description: 'build=重新编内核；reuse=复用已有的 kernel artifact'
         type: choice
         required: true
         default: 'build'
@@ -27,7 +27,7 @@ on:
           - 'build'
           - 'reuse'
       kernel_run_id:
-        description: 'kernel_mode=reuse 时必填：提供 kernel-output 的 workflow run id'
+        description: 'kernel_mode=reuse 时可留空：留空自动挑最近一次未过期的 kernel-output；也可手填 run id'
         type: string
         required: false
         default: ''
@@ -245,18 +245,54 @@ jobs:
       - name: Clone platform repo
         run: git clone --depth=1 "$PLATFORM_REPO" caihong-linux-rootfs
 
-      - name: Validate kernel reuse request
+      # kernel_mode=reuse 时决定「用哪一次 run 的内核」：
+      #   手填了 kernel_run_id 就用它；留空则查 artifacts API，自动挑最近一次未过期的
+      #   kernel-output（优先同分支），把选中的 run / commit / 时间写进 job summary 备查。
+      - name: Resolve kernel artifact source
+        id: ksrc
         if: inputs.kernel_mode == 'reuse'
         env:
-          REUSE_RUN_ID: ${{ inputs.kernel_run_id }}
+          GH_TOKEN: ${{ github.token }}
+          EXPLICIT_RUN_ID: ${{ inputs.kernel_run_id }}
         run: |
           set -euo pipefail
-          if [ -z "${REUSE_RUN_ID:-}" ]; then
-            echo "::error::kernel_mode=reuse 必须填 kernel_run_id（提供 kernel-output artifact 的那次 run）"
+
+          if [ -n "${EXPLICIT_RUN_ID:-}" ]; then
+            echo "run_id=$EXPLICIT_RUN_ID" >> "$GITHUB_OUTPUT"
+            echo "内核来源：手动指定 run \`$EXPLICIT_RUN_ID\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "使用手动指定的 run: $EXPLICIT_RUN_ID"
+            exit 0
+          fi
+
+          # 直接按 artifact 名查：比按 run 列表猜更准，且天然排除已过期的
+          CAND="$(gh api \
+            "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=kernel-output&per_page=100" \
+            --jq --arg br "$GITHUB_REF_NAME" '
+              [ .artifacts[] | select(.expired == false) ]
+              | sort_by(.created_at) | reverse
+              | (([ .[] | select(.workflow_run.head_branch == $br) ] | .[0]) // .[0])
+              | if . == null then ""
+                else "\(.workflow_run.id)|\(.workflow_run.head_sha)|\(.created_at)|\(.workflow_run.head_branch)"
+                end
+            ')"
+
+          if [ -z "$CAND" ]; then
+            echo "::error::仓库里没有未过期的 kernel-output artifact。请先跑一次 kernel_mode=build，或手填 kernel_run_id"
             exit 1
           fi
-          echo "复用内核：run $REUSE_RUN_ID 的 kernel-output"
-          echo "内核复用自 run \`$REUSE_RUN_ID\`" >> "$GITHUB_STEP_SUMMARY"
+
+          IFS='|' read -r RID SHA CREATED BRANCH <<< "$CAND"
+          echo "自动选中：run $RID / 分支 $BRANCH / commit $SHA / 构建于 $CREATED"
+          echo "run_id=$RID" >> "$GITHUB_OUTPUT"
+          {
+            echo "内核 artifact 自动识别结果："
+            echo
+            echo "| run | 分支 | commit | artifact 构建时间 |"
+            echo "| --- | --- | --- | --- |"
+            echo "| \`$RID\` | \`$BRANCH\` | \`${SHA:0:12}\` | \`$CREATED\` |"
+            echo
+            echo "> 想换一次就重跑并手填 \`kernel_run_id\`。"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # 本次 run 自己编的内核
       - uses: actions/download-artifact@v4
@@ -265,13 +301,13 @@ jobs:
           name: kernel-output
           path: artifact
 
-      # 从指定历史 run 取内核（省掉 20+ 分钟重编）
+      # 从选中的历史 run 取内核（省掉 20+ 分钟重编）
       - uses: actions/download-artifact@v4
         if: inputs.kernel_mode == 'reuse'
         with:
           name: kernel-output
           path: artifact
-          run-id: ${{ inputs.kernel_run_id }}
+          run-id: ${{ steps.ksrc.outputs.run_id }}
           github-token: ${{ github.token }}
 
       # 顺序要紧：先放自编的 boot 镜像，再下上游资产，
@@ -362,17 +398,28 @@ jobs:
             echo "- 构建：$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "- 提交：\`$GITHUB_SHA\`"
             echo
-            echo "## 刷入顺序"
+            echo "## 刷入顺序（手打 fastboot，逐条执行）"
             echo
-            echo '1. 建 100 GB 的 `linux` 分区（GPT 改表）'
-            echo '2. `fastboot --disable-verity --disable-verification flash vbmeta_b vbmeta_disabled_b.img`'
-            echo '3. `fastboot erase dtbo_b`'
-            echo '4. `fastboot flash boot_b caihong-boot-linux.img`'
-            echo "5. \`fastboot flash linux $SPARSE_IMG\`"
-            echo '6. `fastboot --set-active=b && fastboot reboot`'
+            echo '```sh'
+            echo "# 0) 分片发布包先合并解压"
+            echo "cat $SPARSE_IMG.zst.part-* > rootfs.zst"
+            echo "zstd -d -f rootfs.zst -o $SPARSE_IMG"
             echo
-            echo "> rootfs 已按 1900 MB 切分，合并："
-            echo "> \`cat $SPARSE_IMG.zst.part-* > rootfs.ext4.sparse.img.zst\`"
+            echo "# 1) 建 100 GB 的 linux 分区（官方 Recovery 无 parted，本机走 9008/EDL 重刷分区表）"
+            echo "# 2) 关闭 Slot B 的 AVB 校验并擦掉安卓 DTBO"
+            echo "fastboot --disable-verity --disable-verification flash vbmeta_b vbmeta_disabled_b.img"
+            echo "fastboot erase dtbo_b"
+            echo
+            echo "# 3) 刷内核与根文件系统"
+            echo "fastboot flash boot_b caihong-boot-linux.img"
+            echo "fastboot flash linux $SPARSE_IMG"
+            echo
+            echo "# 4) 切到 Slot B 并重启"
+            echo "fastboot --set-active=b"
+            echo "fastboot reboot"
+            echo '```'
+            echo
+            echo "> 切槽：回 Android \`fastboot --set-active=a\`，进 Ubuntu \`fastboot --set-active=b\`。"
             echo
             echo '## 校验'
             echo
