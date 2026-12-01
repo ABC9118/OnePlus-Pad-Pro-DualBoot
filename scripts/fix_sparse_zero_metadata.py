@@ -122,7 +122,7 @@ def main() -> int:
     ):
         hdr = f_in.read(28)
         magic, maj, minv, fhdr_sz, chdr_sz, blk_sz, total_blks, total_chunks, img_csum = struct.unpack(
-            "<IHHHHIIII", hd
+            "<IHHHHIIII", hdr
         )
         if magic != SPARSE_MAGIC or fhdr_sz != 28 or chdr_sz != 12:
             raise RuntimeError(f"Unsupported sparse header in {sparse_img}")

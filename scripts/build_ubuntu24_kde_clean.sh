@@ -73,7 +73,7 @@ chmod +x "$ROOTFS/usr/sbin/policy-rc.d"
 # Configure fastest ARM64 Ubuntu mirror (Aliyun)
 cat << 'EOF' > "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources"
 Types: deb
-URIs: http://mirrors.aliyun.com/ubuntu-ports
+URIs: http://ports.ubuntu.com/ubuntu-ports
 Suites: noble noble-updates noble-backports noble-security
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
