@@ -392,7 +392,7 @@ jobs:
           cp ../boot/caihong-boot-linux.img ./caihong-boot-linux.img
           sha256sum "$IMG".zst.part-* caihong-boot-linux.img > SHA256SUMS
           {
-            echo "# $IMG_TITLE 双系统镜像"
+            echo "# $IMG_TITLE 双系统镜像（$(date -u +%Y-%m-%d)）"
             echo
             echo "- 内核：\`$KVER\`（144Hz / 闪光灯 / Pogo 动态输入补丁）"
             echo "- 构建：$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -405,7 +405,7 @@ jobs:
             echo "cat $SPARSE_IMG.zst.part-* > rootfs.zst"
             echo "zstd -d -f rootfs.zst -o $SPARSE_IMG"
             echo
-            echo "# 1) 建 100 GB 的 linux 分区（官方 Recovery 无 parted，本机走 9008/EDL 重刷分区表）"
+            echo "# 1) 建 100 GB 的 linux 分区（官方 Recovery 无 parted，本机走 9008/EDL 重刷分区表；命令见 deploy/README.md）"
             echo "# 2) 关闭 Slot B 的 AVB 校验并擦掉安卓 DTBO"
             echo "fastboot --disable-verity --disable-verification flash vbmeta_b vbmeta_disabled_b.img"
             echo "fastboot erase dtbo_b"
@@ -415,11 +415,11 @@ jobs:
             echo "fastboot flash linux $SPARSE_IMG"
             echo
             echo "# 4) 切到 Slot B 并重启"
-            echo "fastboot --set-active=b"
+            echo "fastboot set_active b"
             echo "fastboot reboot"
             echo '```'
             echo
-            echo "> 切槽：回 Android \`fastboot --set-active=a\`，进 Ubuntu \`fastboot --set-active=b\`。"
+            echo "> 切槽：回 Android \`fastboot set_active a\`，进 Ubuntu \`fastboot set_active b\`。"
             echo
             echo '## 校验'
             echo
@@ -486,7 +486,7 @@ jobs:
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
             gh release create "$TAG" "${ASSETS[@]}" \
-              --title "$RELEASE_TITLE $TAG" \
+              --title "$RELEASE_TITLE $TAG ($(date -u +%Y-%m-%d))" \
               --notes-file deploy/rootfs/RELEASE_NOTES.md
           fi
 
