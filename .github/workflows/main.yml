@@ -1,15 +1,41 @@
 name: build-caihong-ubuntu
 
+# 同一个 workflow 负责 24.04 (Plasma 5.27) 与 26.04 (Plasma 6) 两条线。
+# 版本相关的一切常量都在 scripts/profiles/<ver>.env，本文件里没有版本硬编码。
 on:
   push:
     tags:
-      - 'v*'
+      # tag 必须以 -2404 或 -2604 结尾（例：v0.2.0-2604），否则无法判断编哪个版本
+      - 'v*-2404'
+      - 'v*-2604'
   workflow_dispatch:
     inputs:
-      release_tag:
-        description: '要创建/更新的 Release tag（publish=true 时生效）'
+      ubuntu_version:
+        description: '要构建的 Ubuntu 版本'
+        type: choice
         required: true
-        default: 'v0.1.0'
+        default: '26.04'
+        options:
+          - '26.04'
+          - '24.04'
+      kernel_mode:
+        description: 'build=重新编内核；reuse=复用已有 run 的 kernel artifact'
+        type: choice
+        required: true
+        default: 'build'
+        options:
+          - 'build'
+          - 'reuse'
+      kernel_run_id:
+        description: 'kernel_mode=reuse 时必填：提供 kernel-output 的 workflow run id'
+        type: string
+        required: false
+        default: ''
+      release_tag:
+        description: '要创建/更新的 Release tag（publish=true 时生效）；必须含 -2404 或 -2604，留空自动生成'
+        type: string
+        required: false
+        default: ''
       publish:
         description: '构建完成后直接发布到 Releases'
         type: boolean
@@ -18,9 +44,11 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
+# 按「分支/引用 + 版本」分组的，两个版本各占一个 runner，不会互相排队
 concurrency:
-  group: caihong-ubuntu-${{ github.ref }}
+  group: caihong-ubuntu-${{ github.ref }}-${{ inputs.ubuntu_version || github.ref_name }}
   cancel-in-progress: false
 
 env:
@@ -28,10 +56,11 @@ env:
 
 jobs:
   # ============================================================
-  # 1. 编内核 → boot v2 镜像 + 模块树
+  # 1. 编内核 → boot v2 镜像 + 模块树（kernel_mode=reuse 时整段跳过）
   # ============================================================
   kernel:
     name: Build kernel and boot image
+    if: inputs.kernel_mode != 'reuse'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 240
     steps:
@@ -140,18 +169,55 @@ jobs:
           name: kernel-output
           path: out/*
           compression-level: 0
-          retention-days: 7
+          # 30 天：kernel_mode=reuse 需要跨 run 取这个 artifact
+          retention-days: 30
 
   # ============================================================
-  # 2. 打 Ubuntu 26.04 KDE rootfs → 压缩切分 → 发 Release
+  # 2. 打 Ubuntu + KDE rootfs → 压缩切分 → 发 Release
   # ============================================================
   rootfs:
     name: Build Ubuntu KDE rootfs and publish
     needs: kernel
+    # kernel 被跳过（reuse 模式）时也要跑；kernel 真失败则不跑
+    if: ${{ !cancelled() && (needs.kernel.result == 'success' || needs.kernel.result == 'skipped') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
+
+      # 版本的唯一来源：决定 suite / 入口脚本 / 产物名 / Release 文案
+      - name: Load build profile
+        id: profile
+        env:
+          INPUT_VER: ${{ inputs.ubuntu_version }}
+        run: |
+          set -euo pipefail
+          VER="${INPUT_VER:-}"
+          if [ -z "$VER" ]; then
+            # tag 触发：从 tag 后缀判断版本
+            SUF="$(printf '%s' "${GITHUB_REF_NAME:-}" | sed -nE 's/.*-(2404|2604)$/\1/p')"
+            case "$SUF" in
+              2404) VER=24.04 ;;
+              2604) VER=26.04 ;;
+              *) echo "::error::无法从 tag '${GITHUB_REF_NAME:-}' 判断版本，请用 workflow_dispatch 并选 ubuntu_version"; exit 1 ;;
+            esac
+          fi
+          source scripts/load_profile.sh
+          load_caihong_profile "$VER"
+          echo "ver_slug=$VER_SLUG" >> "$GITHUB_OUTPUT"
+          echo "ubuntu_ver=$UBUNTU_VER" >> "$GITHUB_OUTPUT"
+          {
+            echo "## 构建目标"
+            echo
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| Ubuntu | \`$UBUNTU_VER\` |"
+            echo "| apt suite | \`$DIST_SUITE\` |"
+            echo "| 入口 | \`$ENTRY\` |"
+            echo "| 产物 | \`$SPARSE_IMG\` |"
+            echo "| 内核来源 | \`${{ inputs.kernel_mode || 'build' }}\` |"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Runner info
         run: |
@@ -179,10 +245,34 @@ jobs:
       - name: Clone platform repo
         run: git clone --depth=1 "$PLATFORM_REPO" caihong-linux-rootfs
 
+      - name: Validate kernel reuse request
+        if: inputs.kernel_mode == 'reuse'
+        env:
+          REUSE_RUN_ID: ${{ inputs.kernel_run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REUSE_RUN_ID:-}" ]; then
+            echo "::error::kernel_mode=reuse 必须填 kernel_run_id（提供 kernel-output artifact 的那次 run）"
+            exit 1
+          fi
+          echo "复用内核：run $REUSE_RUN_ID 的 kernel-output"
+          echo "内核复用自 run \`$REUSE_RUN_ID\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # 本次 run 自己编的内核
       - uses: actions/download-artifact@v4
+        if: inputs.kernel_mode != 'reuse'
         with:
           name: kernel-output
           path: artifact
+
+      # 从指定历史 run 取内核（省掉 20+ 分钟重编）
+      - uses: actions/download-artifact@v4
+        if: inputs.kernel_mode == 'reuse'
+        with:
+          name: kernel-output
+          path: artifact
+          run-id: ${{ inputs.kernel_run_id }}
+          github-token: ${{ github.token }}
 
       # 顺序要紧：先放自编的 boot 镜像，再下上游资产，
       # download_assets.py 遇到已存在且 >1MB 的文件会跳过，不会覆盖
@@ -196,6 +286,7 @@ jobs:
           KVER="$(cat artifact/KVER.txt)"
           test -d "/var/cache/caihong_kernel_build/modules-current/lib/modules/$KVER"
           echo "KVER=$KVER" >> "$GITHUB_ENV"
+          echo "内核版本 \`$KVER\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Fetch upstream platform assets
         run: python3 scripts/download_assets.py
@@ -215,13 +306,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p deploy/rootfs
-          BASE="$(curl -fsSL https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/ \
+          URL="https://cdimage.ubuntu.com/ubuntu-base/$BASE_DIR/"
+          BASE="$(curl -fsSL "$URL" \
             | grep -oE 'ubuntu-base-[0-9.]+-base-arm64\.tar\.gz' | sort -u | tail -1)"
-          if [ -z "$BASE" ]; then echo "ubuntu-base not found on cdimage"; exit 1; fi
+          if [ -z "$BASE" ]; then echo "ubuntu-base not found at $URL"; exit 1; fi
           echo "Ubuntu base: $BASE"
-          curl -fL --retry 3 -o "deploy/rootfs/$BASE" \
-            "https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/$BASE"
+          curl -fL --retry 3 -o "deploy/rootfs/$BASE" "$URL$BASE"
           echo "BASE_TARBALL=$PWD/deploy/rootfs/$BASE" >> "$GITHUB_ENV"
+          echo "基础 tarball \`$BASE\`" >> "$GITHUB_STEP_SUMMARY"
           ls -lh "deploy/rootfs/$BASE"
 
       - name: Build KDE Plasma rootfs
@@ -230,7 +322,8 @@ jobs:
           sudo -E ARCH_RAW=/var/cache/arch.raw.img \
             BASE_TARBALL="$BASE_TARBALL" \
             PLATFORM_TAR="$PWD/deploy/boot/caihong-platform-assets.tar.zst" \
-            bash scripts/build_ubuntu26_kde.sh 2>&1 | tee "$RUNNER_TEMP/rootfs-build.log"
+            bash scripts/build_ubuntu_kde.sh "$UBUNTU_VER" 2>&1 \
+            | tee "$RUNNER_TEMP/rootfs-build.log"
 
       # 上面那步会把 Arch 参考镜像里的同名内核模块带进来，必须换成这次编的
       - name: Swap in freshly built kernel modules
@@ -252,16 +345,18 @@ jobs:
         run: |
           set -euo pipefail
           cd deploy/rootfs
-          IMG=caihong-ubuntu26-rootfs.ext4.sparse.img
+          IMG="$SPARSE_IMG"
           test -f "$IMG"
           zstd -19 -T0 -q -f "$IMG" -o "$IMG.zst"
           rm -f "$IMG"
           split -b 1900M -d --numeric-suffixes=0 --suffix-length=2 \
             "$IMG.zst" "$IMG.zst.part-"
           rm -f "$IMG.zst"
-          sha256sum "$IMG".zst.part-* ../boot/caihong-boot-linux.img > SHA256SUMS
+          # boot 镜像拷进来再算，避免 SHA256SUMS 里出现 ../boot/ 这种相对路径
+          cp ../boot/caihong-boot-linux.img ./caihong-boot-linux.img
+          sha256sum "$IMG".zst.part-* caihong-boot-linux.img > SHA256SUMS
           {
-            echo "# Caihong Ubuntu 26.04 (KDE Plasma 6) 双系统镜像"
+            echo "# $IMG_TITLE 双系统镜像"
             echo
             echo "- 内核：\`$KVER\`（144Hz / 闪光灯 / Pogo 动态输入补丁）"
             echo "- 构建：$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -273,11 +368,11 @@ jobs:
             echo '2. `fastboot --disable-verity --disable-verification flash vbmeta_b vbmeta_disabled_b.img`'
             echo '3. `fastboot erase dtbo_b`'
             echo '4. `fastboot flash boot_b caihong-boot-linux.img`'
-            echo '5. `fastboot flash linux caihong-ubuntu26-rootfs.ext4.sparse.img`'
+            echo "5. \`fastboot flash linux $SPARSE_IMG\`"
             echo '6. `fastboot --set-active=b && fastboot reboot`'
             echo
             echo "> rootfs 已按 1900 MB 切分，合并："
-            echo '> `cat caihong-ubuntu26-rootfs.ext4.sparse.img.zst.part-* > rootfs.ext4.sparse.img.zst`'
+            echo "> \`cat $SPARSE_IMG.zst.part-* > rootfs.ext4.sparse.img.zst\`"
             echo
             echo '## 校验'
             echo
@@ -293,6 +388,8 @@ jobs:
         run: |
           {
             echo '## rootfs job failed'
+            echo
+            echo "目标版本：\`${{ steps.profile.outputs.ubuntu_ver || 'unknown' }}\`"
             echo
             echo '### runner'
             echo '```'
@@ -317,7 +414,7 @@ jobs:
         run: |
           sudo umount -lf /var/cache/arch_mnt 2>/dev/null || true
           sudo umount -lf /var/cache/ubuntu_kde_mnt 2>/dev/null || true
-          sudo rm -rf /var/cache/arch.raw.img /var/cache/ubuntu26_kde_raw.img \
+          sudo rm -rf /var/cache/arch.raw.img "$RAW_IMG" \
             /var/cache/ubuntu_kde_build /var/cache/caihong_kernel_build
           df -h /
 
@@ -328,14 +425,21 @@ jobs:
           INPUT_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then TAG="$GITHUB_REF_NAME"; else TAG="$INPUT_TAG"; fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then TAG="$GITHUB_REF_NAME"; else TAG="${INPUT_TAG:-}"; fi
+          [ -n "$TAG" ] || TAG="v0.2.0-$VER_SLUG"
+          # 防呆：24.04 和 26.04 共用一个仓库，tag 不带版本后缀会互相覆盖 release
+          case "$TAG" in
+            *"-$VER_SLUG") : ;;
+            *) echo "::error::tag '$TAG' 必须以 -$VER_SLUG 结尾（版本 $UBUNTU_VER），避免与另一版本互相覆盖"; exit 1 ;;
+          esac
+          echo "发布 tag：$TAG（$UBUNTU_VER）"
           shopt -s nullglob
           ASSETS=(deploy/rootfs/*.part-* deploy/boot/caihong-boot-linux.img deploy/rootfs/SHA256SUMS)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
             gh release create "$TAG" "${ASSETS[@]}" \
-              --title "Caihong Ubuntu 26.04 $TAG" \
+              --title "$RELEASE_TITLE $TAG" \
               --notes-file deploy/rootfs/RELEASE_NOTES.md
           fi
 
@@ -343,7 +447,7 @@ jobs:
         if: success() && github.event_name == 'workflow_dispatch' && !inputs.publish
         uses: actions/upload-artifact@v4
         with:
-          name: caihong-ubuntu26-kde-${{ github.run_id }}
+          name: caihong-ubuntu${{ steps.profile.outputs.ver_slug }}-kde-${{ github.run_id }}
           path: |
             deploy/boot/caihong-boot-linux.img
             deploy/rootfs/*.part-*
