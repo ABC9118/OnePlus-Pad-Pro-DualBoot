@@ -2,7 +2,7 @@
 
 本目录用于存放在一加平板 Pro（骁龙 8 Gen 3 / `OPD2404` / 代号 `caihong`）上实现 **原版 Android (ColorOS, Slot A) + Ubuntu 24.04 / 26.04 LTS ARM64 KDE Plasma Wayland (Slot B)** 双系统刷写所需的镜像资产、文档与轻量化工具。
 
-> 刷入全部由手打 `fastboot` 命令完成，不提供 `.bat` 一键脚本：本机官方 Recovery 不带 `parted`，分区表也不是在设备上改的，脚本封装反而容易掩盖步骤。
+> 刷入全部由手打命令完成，不提供 `.bat` 一键脚本。下面按「分区 → 合并解压 → 校验 → 刷入 → 切槽」的顺序给全，照抄即可。
 
 ---
 
@@ -30,11 +30,48 @@
 
 ---
 
-## 刷入命令（手打，逐条执行）
+## 一、分区：缩容 userdata、划出 `linux`
 
-以 26.04 为例；换 24.04 时把文件名里的 `26` 换成 `24` 即可。
+> 一加平板 Pro 的**官方 Recovery 不带 `parted`**。如果你的环境里没有 parted，就得走电脑端 **9008（EDL）** 把改好的 GPT 写回；下面这段是在**有 parted 的环境**（第三方 TWRP / 已 root 系统自带 parted）里执行的命令。
 
-### 1. 合并分片并解压（仅当拿到的是 `.part-*` 发布包）
+以总容量 256GB、给 Linux 100GB 为例（数字按第 3 步 `print` 的实际结果改）：
+
+```sh
+adb shell
+su
+
+parted /dev/block/sda
+```
+
+进入 `(parted)` 后逐条执行：
+
+```text
+unit GB
+print
+```
+
+记下最后一项 `userdata` 的 **编号 / Start / End**，然后：
+
+```text
+rm 31
+mkpart userdata ext4 18.5GB 156GB
+mkpart linux ext4 156GB 100%
+name 32 linux
+print
+quit
+```
+
+- `rm 31` 只改 GPT 指针，不动数据；但**改分区表前务必先备份**。
+- `18.5GB` 是原 `userdata` 的 Start，必须原样照抄，否则安卓起不来。
+- 新建的两个分区自动占用 31 / 32 号，`name 32 linux` 就是给第二个分区打上 `PARTLABEL=linux`——Ubuntu 内核靠 `root=PARTLABEL=linux` 找根分区。
+
+分完回 Android 确认能正常开机、`userdata` 容量已变小，再继续。
+
+---
+
+## 二、合并分片并解压（仅当拿到的是 `.part-*` 发布包）
+
+以 26.04 为例；换 24.04 时把文件名里的 `26` 换成 `24`。
 
 ```sh
 cat caihong-ubuntu26-rootfs.ext4.sparse.img.zst.part-* > rootfs.zst
@@ -42,13 +79,13 @@ zstd -d -f rootfs.zst -o caihong-ubuntu26-rootfs.ext4.sparse.img
 rm -f rootfs.zst
 ```
 
-### 2. 校验（可选但建议）
+## 三、校验（可选但建议）
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
-### 3. 进 Fastboot 并刷入
+## 四、进 Fastboot 刷入
 
 ```sh
 adb reboot bootloader
@@ -63,20 +100,20 @@ fastboot flash boot_b caihong-boot-linux.img
 fastboot flash linux caihong-ubuntu26-rootfs.ext4.sparse.img
 
 # 切到 Slot B 并重启
-fastboot --set-active=b
+fastboot set_active b
 fastboot reboot
 ```
 
 > `fastboot flash linux` 写入的是 Android Sparse 格式镜像，Bootloader 会自行展开；**不要**先 `fastboot erase linux`，也不要自己过一遍 `img2simg`，否则会丢 `CHUNK_TYPE_FILL(0)` 语义导致首次挂载 ext4 报错。
 
-### 4. 切槽（双系统互切）
+## 五、切槽（双系统互切）
 
 ```sh
 # 回 Android
-fastboot --set-active=a && fastboot reboot
+fastboot set_active a && fastboot reboot
 
 # 进 Ubuntu
-fastboot --set-active=b && fastboot reboot
+fastboot set_active b && fastboot reboot
 ```
 
 Android 内也可以用 `CaihongSwitcher.apk` 切到 Slot B；Ubuntu 内用 `sudo caihong-slot android --reboot` 切回 Android。

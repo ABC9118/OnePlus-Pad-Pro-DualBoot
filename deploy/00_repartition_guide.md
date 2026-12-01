@@ -19,11 +19,10 @@
 ## 二、 分区操作步骤
 
 > **重要：一加平板 Pro 的官方 Recovery 不带 `parted`。**
-> 因此本机实际采用的是**电脑端 9008（EDL）重刷分区表**：把缩容后的 GPT 表连同分区定义一起写回，而不是在设备上跑 `parted`。
-> 下面第 2 节的 `parted` 命令仅适用于**自带 `parted` 的第三方 Recovery（如 TWRP）**，走 EDL 路径的可以整段跳过。
+> 没有 parted 时，走电脑端 **9008（EDL）** 把改好的 GPT 写回，本节的 parted 段落整段跳过。
+> 下面命令适用于**自带 `parted` 的环境**（第三方 TWRP，或已 root 的系统里装过 parted）。
 
-### 1. 进入设备终端（仅 parted 路径需要）
-平板开机并连接电脑，确保打开 USB 调试，然后在终端执行：
+### 1. 进入设备终端
 ```sh
 adb reboot recovery
 # 或直接在系统开机状态下用 root shell：
@@ -31,7 +30,7 @@ adb shell
 su
 ```
 
-### 2. 启动 parted（仅当你的 Recovery 提供 parted）
+### 2. 启动 parted
 ```sh
 parted /dev/block/sda
 ```
@@ -47,39 +46,50 @@ print
 * **Start（起始位置）**：例如 `18.5GB`
 * **End（结束位置）**：例如 `256GB`
 
-### 4. 重新划分 userdata 与新建 linux 分区
-假设总容量 256GB，起始位置为 `18.5GB`，希望留出 64GB 给 Ubuntu，则分界点选在 `192GB`：
+### 4. 缩容 userdata 并新建 linux 分区
+
+以总容量 256GB、给 Linux **100GB** 为例，分界点落在 `156GB`：
 
 ```text
-rm <userdata编号>
-mkpart userdata ext4 <原Start位置> 192GB
-mkpart linux ext4 192GB 100%
-name <新linux分区编号> linux
+rm 31
+mkpart userdata ext4 18.5GB 156GB
+mkpart linux ext4 156GB 100%
+name 32 linux
 print
 quit
 ```
 
-*注意：`rm <编号>` 只改 GPT 分区表指针，只要起始扇区完全一致，多数情况下文件系统内容还在，但**修改分区表前必须完整备份数据**。*
+逐条解释：
+
+| 命令 | 作用 |
+| :--- | :--- |
+| `rm 31` | 删掉 `userdata` 的分区项（只动 GPT 指针，不动数据） |
+| `mkpart userdata ext4 18.5GB 156GB` | 用**原 Start** 重建 `userdata`，末尾收到 `156GB` |
+| `mkpart linux ext4 156GB 100%` | 剩余空间全给 `linux` |
+| `name 32 linux` | 给新分区打上 `PARTLABEL=linux`，内核靠它找根分区 |
+
+*注意：`rm` 之后两个新分区会自动占用 31 / 32 号，`name` 要用 `print` 里看到的实际编号。`18.5GB` 必须原样照抄原来的 Start，否则安卓无法启动。**修改分区表前务必完整备份数据。***
 
 ### 5. 分完立刻做的事
 
-分区表改完后**不要急着刷 rootfs**，先确认：
+不要急着刷 rootfs，先确认分区表是对的：
 
 ```sh
-# 回到 Android 系统，确认能正常开机、userdata 容量已缩容
+# 重启回 Android，确认能正常开机、存储容量变成 156GB 左右
+adb reboot
 # 再进 Fastboot
 adb reboot bootloader
 fastboot devices
 ```
 
-确认 `linux` 分区已存在（`fastboot getvar all` 里可以看到分区表），再按 [README.md](README.md#刷入命令手打逐条执行) 的 fastboot 命令逐条刷入：
+确认无误后，按 [README.md](README.md#四进-fastboot-刷入) 的顺序刷入：
 
 ```sh
 fastboot --disable-verity --disable-verification flash vbmeta_b vbmeta_disabled_b.img
 fastboot erase dtbo_b
 fastboot flash boot_b caihong-boot-linux.img
 fastboot flash linux caihong-ubuntu26-rootfs.ext4.sparse.img
-fastboot --set-active=b
+fastboot set_active b
 fastboot reboot
 ```
 
@@ -90,9 +100,9 @@ fastboot reboot
 1. **在电脑端（Fastboot）切换**：
    ```sh
    # 回 Android
-   fastboot --set-active=a && fastboot reboot
+   fastboot set_active a && fastboot reboot
    # 进 Ubuntu
-   fastboot --set-active=b && fastboot reboot
+   fastboot set_active b && fastboot reboot
    ```
 2. **在 Ubuntu 系统内直接切换回 Android**：
    * 打开终端输入：
@@ -116,6 +126,6 @@ fastboot reboot
 刷完进不去时，按住 **电源键 + 音量下** 强制重启进 Fastboot，切回 Slot A 即可回到原厂 ColorOS，数据不受影响：
 
 ```sh
-fastboot --set-active=a
+fastboot set_active a
 fastboot reboot
 ```
