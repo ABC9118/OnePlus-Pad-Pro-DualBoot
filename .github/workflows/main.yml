@@ -18,8 +18,17 @@ on:
         options:
           - '26.04'
           - '24.04'
+      build_target:
+        description: 'all=内核+rootfs；kernel=只编内核；rootfs=只打 rootfs（复用已有内核）'
+        type: choice
+        required: true
+        default: 'all'
+        options:
+          - 'all'
+          - 'kernel'
+          - 'rootfs'
       kernel_mode:
-        description: 'build=重新编内核；reuse=复用已有的 kernel artifact'
+        description: 'build=重新编内核；reuse=复用已有的 kernel artifact（build_target=all/rootfs 时生效）'
         type: choice
         required: true
         default: 'build'
@@ -62,6 +71,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # 设备层真源：上游把整棵 rootfs/archlinuxarm 打进 caihong-platform 包，
+  # 所以这份树就是「已确认可用」的硬件适配层。
   PLATFORM_REPO: https://github.com/Osilvfe/caihong-linux-rootfs.git
 
 jobs:
@@ -70,7 +81,13 @@ jobs:
   # ============================================================
   kernel:
     name: Build kernel and boot image
-    if: inputs.kernel_mode != 'reuse'
+    # 内核与发行版无关（24.04 / 26.04 共用同一份 kernel-output），所以目标决定要不要编：
+    #   kernel → 无条件编；all → 只有 kernel_mode=build 才编；rootfs → 整段跳过
+    if: inputs.build_target == 'kernel' || (inputs.build_target != 'rootfs' && inputs.kernel_mode != 'reuse')
+    # 同分支上「只编内核」和「全量构建」撞车时排队，别白烧一次二十分钟编译
+    concurrency:
+      group: caihong-kernel-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 240
     steps:
@@ -188,8 +205,8 @@ jobs:
   rootfs:
     name: Build Ubuntu KDE rootfs and publish
     needs: kernel
-    # kernel 被跳过（reuse 模式）时也要跑；kernel 真失败则不跑
-    if: ${{ !cancelled() && (needs.kernel.result == 'success' || needs.kernel.result == 'skipped') }}
+    # kernel 被跳过（reuse / 只打 rootfs）时也要跑；kernel 真失败或本轮只编内核则不跑
+    if: ${{ !cancelled() && inputs.build_target != 'kernel' && (needs.kernel.result == 'success' || needs.kernel.result == 'skipped') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 300
     steps:
@@ -227,6 +244,7 @@ jobs:
             echo "| apt suite | \`$DIST_SUITE\` |"
             echo "| 入口 | \`$ENTRY\` |"
             echo "| 产物 | \`$SPARSE_IMG\` |"
+            echo "| 构建目标 | \`${{ inputs.build_target || 'all' }}\` |"
             echo "| 内核来源 | \`${{ inputs.kernel_mode || 'build' }}\` |"
             if [ -n "${IN_USER_PW}${IN_ROOT_PW}" ]; then
               echo "| 账号密码 | 已按输入自定义 |"
@@ -267,7 +285,8 @@ jobs:
       #   kernel-output（优先同分支），把选中的 run / commit / 时间写进 job summary 备查。
       - name: Resolve kernel artifact source
         id: ksrc
-        if: inputs.kernel_mode == 'reuse'
+        # kernel job 实际没跑（reuse 或只打 rootfs）才需要去历史 run 里找产物
+        if: needs.kernel.result == 'skipped'
         env:
           GH_TOKEN: ${{ github.token }}
           EXPLICIT_RUN_ID: ${{ inputs.kernel_run_id }}
@@ -313,14 +332,14 @@ jobs:
 
       # 本次 run 自己编的内核
       - uses: actions/download-artifact@v4
-        if: inputs.kernel_mode != 'reuse'
+        if: needs.kernel.result != 'skipped'
         with:
           name: kernel-output
           path: artifact
 
       # 从选中的历史 run 取内核（省掉 20+ 分钟重编）
       - uses: actions/download-artifact@v4
-        if: inputs.kernel_mode == 'reuse'
+        if: needs.kernel.result == 'skipped'
         with:
           name: kernel-output
           path: artifact
