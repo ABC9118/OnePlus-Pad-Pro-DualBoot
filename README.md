@@ -29,7 +29,7 @@ flowchart LR
 
     UserData -- "CaihongSwitcher.apk (qbootctl)" --> SwitchB["切换激活 Slot B 重启"]
     LinuxPart -- "sudo caihong-slot android --reboot / 桌面快捷方式" --> SwitchA["切换激活 Slot A 重启"]
-    Fastboot["电脑端 fastboot --set-active"] --> SlotA
+    Fastboot["电脑端 fastboot set_active a|b"] --> SlotA
     Fastboot --> SlotB
 ```
 
@@ -48,7 +48,7 @@ flowchart LR
 | **后置手电筒** | 修正 PM8550 4CH Torch 步进电流为 `12.5mA/step`（消除 `0x49` 故障）；脚本优先控制 `yellow:flash-0` sysfs 并配有 Qt6 亮度控制界面 | [leds-qcom-flash-pm8550-torch-ires.patch](scripts/patches/leds-qcom-flash-pm8550-torch-ires.patch)、[caihong-flashlight](scripts/rootfs_overlay/usr/local/sbin/caihong-flashlight)、[main.cpp](scripts/caihong_flashlight_gui/main.cpp) |
 | **相机与视频硬解** | 前后摄像头硬件 ISP (`libcamera 0.7.2` + `qcam`)、高通 Iris VA-API 硬件加速与 BPS striping 过滤补丁 | [libcamera-bps-striping-filter.patch](scripts/patches/libcamera-bps-striping-filter.patch)、[deploy/packages/](deploy/packages) |
 | **Wi-Fi / 蓝牙 / ADB** | 固定美区/5GHz 主动扫描、`btmgmt` FIFO 封装防 systemd 卡死、NVRAM MAC 读写修复、开机 USB ADB 与 SSH | [patch_hardware_mac_btmgmt.py](scripts/patch_hardware_mac_btmgmt.py) |
-| **双系统互切** | Android 端 Jetpack Compose App（内嵌 `libqbootctl.so`）；Ubuntu 端桌面“切换到 Android”图标；电脑端 `fastboot --set-active=a\|b` 切槽 | [android_switcher/](android_switcher)、[deploy/](deploy) |
+| **双系统互切** | Android 端 Jetpack Compose App（内嵌 `libqbootctl.so`）；Ubuntu 端桌面“切换到 Android”图标；电脑端 `fastboot set_active a\|b` 切槽 | [android_switcher/](android_switcher)、[deploy/](deploy) |
 
 ---
 
@@ -63,7 +63,7 @@ flowchart LR
 │   ├── build_qbootctl.ps1             # 使用 Android NDK 编译 libqbootctl.so
 │   └── app/src/main/cpp/              # UFS BSG / GPT A/B 槽位控制 C 源码
 ├── deploy/                            # 镜像资产、分区指引与轻量化辅助工具
-│   ├── README.md                      # 部署目录清单、手打 fastboot 刷入命令与默认账号信息
+│   ├── README.md                      # 部署目录清单、分区/合并/刷入/切槽全套命令与默认账号
 │   ├── 00_repartition_guide.md        # 无损缩容 userdata 并划出 linux 分区教程
 │   ├── CaihongSwitcher.apk            # 预编译好的 Android 切换器安装包
 │   ├── vbmeta_disabled_b.img          # Slot B 禁用 AVB 验证镜像
@@ -111,7 +111,30 @@ flowchart LR
 
 ### 步骤 2：在 UFS 上划出 `linux` 分区
 
-**一加平板 Pro 的官方 Recovery 不带 `parted`**，本机实际是把缩容后的分区表用电脑端 **9008（EDL）** 写回，而不是在设备上跑 `parted`。如果你的 Recovery 自带 `parted`（第三方 TWRP），也可以按 [deploy/00_repartition_guide.md](deploy/00_repartition_guide.md) 里的 `parted /dev/block/sda` 命令把末尾 `userdata` 缩容（例如划出 100GB），在末尾新建名为 **`linux`** 的 `ext4` 分区。两种路径最终目标一致：磁盘末尾有一个 `PARTLABEL=linux`。
+> 官方 Recovery 不带 `parted`；没有 parted 就走电脑端 **9008（EDL）** 重刷 GPT，下面的命令适用于自带 parted 的环境（第三方 TWRP / 已装 parted 的 root 系统）。
+
+以总 256GB、给 Linux 100GB 为例：
+
+```sh
+adb shell
+su
+parted /dev/block/sda
+```
+
+在 `(parted)` 里：
+
+```text
+unit GB
+print
+rm 31
+mkpart userdata ext4 18.5GB 156GB
+mkpart linux ext4 156GB 100%
+name 32 linux
+print
+quit
+```
+
+`18.5GB` 是原 `userdata` 的 Start，必须照抄；编号 31 / 32 按 `print` 的实际情况改。完整说明见 [deploy/00_repartition_guide.md](deploy/00_repartition_guide.md)。
 
 ### 步骤 3：Fastboot 刷写并启动 Ubuntu
 
@@ -133,7 +156,7 @@ fastboot flash boot_b caihong-boot-linux.img
 fastboot flash linux caihong-ubuntu26-rootfs.ext4.sparse.img
 
 # 3) 切到 Slot B 并重启
-fastboot --set-active=b
+fastboot set_active b
 fastboot reboot
 ```
 
@@ -150,7 +173,7 @@ adb install deploy/CaihongSwitcher.apk
 之后双系统的日常切换闭环如下：
 - **在 Android 里切去 Ubuntu**：打开 **CaihongSwitcher** -> 点击切换到 **Slot B** 并重启。
 - **在 Ubuntu 里切回 Android**：点击桌面 **“切换到 Android”** 图标，或终端运行 `sudo caihong-slot android --reboot`。
-- **电脑端切槽 / 救砖**：进 Fastboot 后 `fastboot --set-active=a`（Android）或 `--set-active=b`（Ubuntu），再 `fastboot reboot`。
+- **电脑端切槽 / 救砖**：进 Fastboot 后 `fastboot set_active a`（Android）或 `fastboot set_active b`（Ubuntu），再 `fastboot reboot`。
 
 ---
 
@@ -161,7 +184,7 @@ adb install deploy/CaihongSwitcher.apk
 
 长按 **电源键 + 音量下键** 强制重启进入 Fastboot 模式，执行：
 ```sh
-fastboot --set-active=a
+fastboot set_active a
 fastboot reboot
 ```
 即可安全回到原版 ColorOS。如确定要启动 Slot B 但遇到 AVB 验证报错，可在 Fastboot 中补刷 `deploy/vbmeta_disabled_b.img`：
