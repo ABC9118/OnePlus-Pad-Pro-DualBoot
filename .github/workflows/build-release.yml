@@ -1,0 +1,269 @@
+name: build-caihong-ubuntu
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '要创建/更新的 Release tag（publish=true 时生效）'
+        required: true
+        default: 'v0.1.0'
+      publish:
+        description: '构建完成后直接发布到 Releases'
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: caihong-ubuntu-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PLATFORM_REPO: https://github.com/Osilvfe/caihong-linux-rootfs.git
+
+jobs:
+  # ============================================================
+  # 1. 编内核 → boot v2 镜像 + 模块树
+  # ============================================================
+  kernel:
+    name: Build kernel and boot image
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/.ghcup \
+            /opt/az /usr/lib/jvm 2>/dev/null || true
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential cpio flex git kmod \
+            libelf-dev libssl-dev python3 rsync zstd android-sdk-libsparse-utils
+
+          # 脚本硬编码了 aarch64-linux-gnu- 前缀；arm64 runner 上装不到交叉包时，
+          # 用本机 gcc 建同名软链接顶替（原生编译，产物一致）
+          if ! command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
+            if ! sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu; then
+              mkdir -p "$HOME/crossbin"
+              for t in gcc g++ ld ar as nm objcopy objdump strip; do
+                ln -sf "$(command -v "$t")" "$HOME/crossbin/aarch64-linux-gnu-$t"
+              done
+              echo "$HOME/crossbin" >> "$GITHUB_PATH"
+              export PATH="$HOME/crossbin:$PATH"
+            fi
+          fi
+          aarch64-linux-gnu-gcc --version | head -1
+
+      - name: Clone platform repo (firmware / cmdline / verify script)
+        run: git clone --depth=1 "$PLATFORM_REPO" caihong-linux-rootfs
+
+      - name: Clone kernel sources
+        run: sudo -E bash scripts/clone_and_inspect_kernel.sh
+
+      - name: Build kernel and boot image
+        run: |
+          sudo -E ROOTFS_REPO="$PWD/caihong-linux-rootfs" \
+            bash scripts/build_kernel_snapd.sh
+
+      - name: Collect kernel outputs
+        run: |
+          set -euo pipefail
+          sudo chown -R "$USER:$USER" /var/cache/caihong_kernel_build
+          mkdir -p out
+          cp deploy/boot/caihong-boot-linux.img out/
+          tar -C /var/cache/caihong_kernel_build -I 'zstd -3 -T0' \
+            -cf out/modules-current.tar.zst modules-current
+          ls -1 /var/cache/caihong_kernel_build/modules-current/lib/modules > out/KVER.txt
+          echo "KVER=$(cat out/KVER.txt)"
+          ls -lh out
+          df -h /
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-output
+          path: out/*
+          compression-level: 0
+          retention-days: 7
+
+  # ============================================================
+  # 2. 打 Ubuntu 24.04 KDE rootfs → 压缩切分 → 发 Release
+  # ============================================================
+  rootfs:
+    name: Build Ubuntu KDE rootfs and publish
+    needs: kernel
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/.ghcup \
+            /opt/az /usr/lib/jvm 2>/dev/null || true
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap rsync zstd xz-utils e2fsprogs \
+            dosfstools parted android-sdk-libsparse-utils python3 curl wget \
+            kmod file util-linux
+
+      - name: Clone platform repo
+        run: git clone --depth=1 "$PLATFORM_REPO" caihong-linux-rootfs
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-output
+          path: artifact
+
+      # 顺序要紧：先放自编的 boot 镜像，再下上游资产，
+      # download_assets.py 遇到已存在且 >1MB 的文件会跳过，不会覆盖
+      - name: Stage kernel artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p deploy/boot
+          cp artifact/caihong-boot-linux.img deploy/boot/caihong-boot-linux.img
+          sudo mkdir -p /var/cache/caihong_kernel_build
+          sudo tar -C /var/cache/caihong_kernel_build -xf artifact/modules-current.tar.zst
+          KVER="$(cat artifact/KVER.txt)"
+          test -d "/var/cache/caihong_kernel_build/modules-current/lib/modules/$KVER"
+          echo "KVER=$KVER" >> "$GITHUB_ENV"
+
+      - name: Fetch upstream platform assets
+        run: python3 scripts/download_assets.py
+
+      - name: Download Arch reference rootfs
+        run: |
+          set -euo pipefail
+          sudo -E bash scripts/download_arch_rootfs.sh
+          sudo simg2img \
+            /var/cache/arch_rootfs/caihong-arch-rootfs.ext4.sparse.img \
+            /var/cache/arch.raw.img
+          sudo rm -rf /var/cache/arch_rootfs
+          ls -lh /var/cache/arch.raw.img
+          df -h /
+
+      - name: Download Ubuntu base rootfs
+        run: |
+          set -euo pipefail
+          mkdir -p deploy/rootfs
+          BASE="$(curl -fsSL https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ \
+            | grep -oE 'ubuntu-base-[0-9.]+-base-arm64\.tar\.gz' | sort -u | tail -1)"
+          if [ -z "$BASE" ]; then echo "ubuntu-base not found on cdimage"; exit 1; fi
+          echo "Ubuntu base: $BASE"
+          curl -fL --retry 3 -o "deploy/rootfs/$BASE" \
+            "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/$BASE"
+          echo "BASE_TARBALL=$PWD/deploy/rootfs/$BASE" >> "$GITHUB_ENV"
+          ls -lh "deploy/rootfs/$BASE"
+
+      - name: Build KDE Plasma rootfs
+        run: |
+          sudo -E ARCH_RAW=/var/cache/arch.raw.img \
+            BASE_TARBALL="$BASE_TARBALL" \
+            PLATFORM_TAR="$PWD/deploy/boot/caihong-platform-assets.tar.zst" \
+            bash scripts/build_ubuntu24_kde_clean.sh
+
+      # 上面那步会把 Arch 参考镜像里的同名内核模块带进来，必须换成这次编的
+      - name: Swap in freshly built kernel modules
+        run: |
+          set -euo pipefail
+          sudo rm -rf /var/cache/ubuntu_kde_build/usr/lib/modules/*
+          sudo cp -a "/var/cache/caihong_kernel_build/modules-current/lib/modules/$KVER" \
+            /var/cache/ubuntu_kde_build/usr/lib/modules/
+          sudo chroot /var/cache/ubuntu_kde_build depmod -a "$KVER"
+          sudo ls -1 /var/cache/ubuntu_kde_build/usr/lib/modules
+
+      - name: Repack and verify rootfs
+        run: sudo -E ARCH_RAW=/var/cache/arch.raw.img bash scripts/fast_pack_and_verify.sh
+
+      - name: Compress and split release assets
+        run: |
+          set -euo pipefail
+          cd deploy/rootfs
+          IMG=caihong-ubuntu24-rootfs.ext4.sparse.img
+          test -f "$IMG"
+          zstd -19 -T0 -q -f "$IMG" -o "$IMG.zst"
+          rm -f "$IMG"
+          split -b 1900M -d --numeric-suffixes=0 --suffix-length=2 \
+            "$IMG.zst" "$IMG.zst.part-"
+          rm -f "$IMG.zst"
+          sha256sum "$IMG".zst.part-* ../boot/caihong-boot-linux.img > SHA256SUMS
+          {
+            echo "# Caihong Ubuntu 24.04 (KDE Plasma) 双系统镜像"
+            echo
+            echo "- 内核：\`$KVER\`（144Hz / 闪光灯 / Pogo 动态输入补丁）"
+            echo "- 构建：$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- 提交：\`$GITHUB_SHA\`"
+            echo
+            echo "## 刷入顺序"
+            echo
+            echo '1. 建 100 GB 的 `linux` 分区（GPT 改表）'
+            echo '2. `fastboot --disable-verity --disable-verification flash vbmeta_b vbmeta_disabled_b.img`'
+            echo '3. `fastboot erase dtbo_b`'
+            echo '4. `fastboot flash boot_b caihong-boot-linux.img`'
+            echo '5. `fastboot flash linux caihong-ubuntu24-rootfs.ext4.sparse.img`'
+            echo '6. `fastboot --set-active=b && fastboot reboot`'
+            echo
+            echo "> rootfs 已按 1900 MB 切分，合并："
+            echo '> `cat caihong-ubuntu24-rootfs.ext4.sparse.img.zst.part-* > rootfs.ext4.sparse.img.zst`'
+            echo
+            echo '## 校验'
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } > RELEASE_NOTES.md
+          ls -lh
+          df -h /
+
+      - name: Free space before upload
+        run: |
+          sudo umount -lf /var/cache/arch_mnt 2>/dev/null || true
+          sudo umount -lf /var/cache/ubuntu_kde_mnt 2>/dev/null || true
+          sudo rm -rf /var/cache/arch.raw.img /var/cache/ubuntu24_kde_raw.img \
+            /var/cache/ubuntu_kde_build /var/cache/caihong_kernel_build
+          df -h /
+
+      - name: Publish GitHub release
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then TAG="$GITHUB_REF_NAME"; else TAG="$INPUT_TAG"; fi
+          shopt -s nullglob
+          ASSETS=(deploy/rootfs/*.part-* deploy/boot/caihong-boot-linux.img deploy/rootfs/SHA256SUMS)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "Caihong Ubuntu 24.04 $TAG" \
+              --notes-file deploy/rootfs/RELEASE_NOTES.md
+          fi
+
+      - name: Upload artifacts (manual run without publish)
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        uses: actions/upload-artifact@v4
+        with:
+          name: caihong-ubuntu24-kde-${{ github.run_id }}
+          path: |
+            deploy/boot/caihong-boot-linux.img
+            deploy/rootfs/*.part-*
+            deploy/rootfs/SHA256SUMS
+            deploy/rootfs/RELEASE_NOTES.md
+          compression-level: 0
+          retention-days: 7
