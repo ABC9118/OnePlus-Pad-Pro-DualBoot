@@ -204,6 +204,17 @@ if [ "$PLASMA6" = 1 ] && [ -d "$REPO_ARCH/usr/share/plasma/plasmoids/org.ahaan.f
     chmod 644 "$ROOTFS/etc/xdg/autostart/caihong-flashlight-panel.desktop" 2>/dev/null || true
 fi
 
+# 5.4b 手电筒 sysfs 授权：caihong-flashlight 直接读写 /sys/class/leds/*:flash/brightness，
+#      上游靠这条 udev 规则把节点交给 video 组（ubuntu 已在 video 组），
+#      少了它面板部件点灯只会拿到 permission denied。
+if [ -f "$REPO_ARCH/usr/lib/udev/rules.d/99-caihong-flashlight.rules" ]; then
+    mkdir -p "$ROOTFS/usr/lib/udev/rules.d"
+    cp -f "$REPO_ARCH/usr/lib/udev/rules.d/99-caihong-flashlight.rules" \
+        "$ROOTFS/usr/lib/udev/rules.d/99-caihong-flashlight.rules"
+    sed -i 's/\r$//' "$ROOTFS/usr/lib/udev/rules.d/99-caihong-flashlight.rules"
+    chmod 644 "$ROOTFS/usr/lib/udev/rules.d/99-caihong-flashlight.rules"
+fi
+
 # 5.5 自动亮度：build 阶段跑过一次，这里在脚本/路径都就位后再跑一遍（幂等：
 #     已有原厂曲线会直接跳过），保证 kwinoutputconfig.json 里一定带自动亮度。
 chroot "$ROOTFS" /usr/local/sbin/caihong-fix-kwin-brightness || true
