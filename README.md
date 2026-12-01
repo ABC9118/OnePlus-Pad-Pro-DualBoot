@@ -111,30 +111,24 @@ flowchart LR
 
 ### 步骤 2：在 UFS 上划出 `linux` 分区
 
-> 官方 Recovery 不带 `parted`；没有 parted 就走电脑端 **9008（EDL）** 重刷 GPT，下面的命令适用于自带 parted 的环境（第三方 TWRP / 已装 parted 的 root 系统）。
+官方 Recovery 里**没有 `parted` / `sgdisk` / `fdisk`**（只有 `make_f2fs`、`mke2fs`、`partprobe`），所以分区不在设备上做：**在电脑上把新 GPT 算好，`adb push` 进去用 `dd` 写回主表与备份表两个位置**。
 
-以总 256GB、给 Linux 100GB 为例：
+本机（512GB）实测参数，给 Linux 100GB：
 
-```sh
-adb shell
-su
-parted /dev/block/sda
-```
+| 项 | 值 |
+| :--- | :--- |
+| 磁盘 | 123,786,240 个 LBA × 4096 B（507.03 GB） |
+| 新 `userdata` | 3,769,068 → 99,372,287（391.59 GB） |
+| 新 `linux` | 99,372,288 → 123,786,234（100.00 GB） |
 
-在 `(parted)` 里：
+四步概览（脚本全文、自检与回滚见 [deploy/00_repartition_guide.md](deploy/00_repartition_guide.md)）：
 
-```text
-unit GB
-print
-rm 31
-mkpart userdata ext4 18.5GB 156GB
-mkpart linux ext4 156GB 100%
-name 32 linux
-print
-quit
-```
+1. `adb exec-out 'dd ...' > gpt_head.bin` 备份原表（主表 + 备份表各一份）
+2. `python3 gpt_edit.py gpt_head.bin 100` 在电脑上算出新表，打印两处 CRC 自检
+3. `adb push` 后先 `dd` 备份表、再 `dd` 主表，`partprobe` + 回读比对
+4. `fastboot getvar partition-size:linux` 应为 `0x17486FB000`
 
-`18.5GB` 是原 `userdata` 的 Start，必须照抄；编号 31 / 32 按 `print` 的实际情况改。完整说明见 [deploy/00_repartition_guide.md](deploy/00_repartition_guide.md)。
+> 已经分过区（`partition-size:linux` 能返回 `0x17486FB000`）就不用再做，直接进步骤 3。
 
 ### 步骤 3：Fastboot 刷写并启动 Ubuntu
 
@@ -160,7 +154,7 @@ fastboot set_active b
 fastboot reboot
 ```
 
-> 首次启动默认账户：`ubuntu` / 密码 `ubuntu`（具备免密 `sudo` 权限），`root` / 密码 `root`，默认主机名 `OnePlus-Pad-Pro`。首次启动阶段系统会自动将 `linux` 分区文件系统扩容至分区完整容量。
+> 首次启动默认账户：`ubuntu` / 密码 `ubuntu`（具备免密 `sudo` 权限），`root` / 密码 `root`，默认主机名 `OnePlus-Pad-Pro`。要改密码不必刷完再改：在 Actions 的 `workflow_dispatch` 里填 `user_password` / `root_password`，构建时就直接写进镜像（留空即上述默认值）。首次启动阶段系统会自动将 `linux` 分区文件系统扩容至分区完整容量。
 
 ### 步骤 4：安装 Android 切换器实现随时互切
 
@@ -203,7 +197,8 @@ fastboot --disable-verity --disable-verification flash vbmeta_b deploy/vbmeta_di
 <summary><b>3. 重启进入 Ubuntu 后手电筒、输入法或画面异常怎么办？</b></summary>
 
 - **手电筒**：本仓库构建流程已内置 PM8550 12.5mA Torch 内核补丁和 sysfs 优先脚本；如手动从上游更新了内核或脚本，请确保重新打包并安装 `scripts/patches/leds-qcom-flash-pm8550-torch-ires.patch` 与 `scripts/rootfs_overlay/usr/local/sbin/caihong-flashlight`。
-- **虚拟键盘不弹 / 拼音无法切出**：平板模式下请确认 `systemctl --user status caihong-im-auto.service` 处于 `active (running)`；该服务依赖 [oneplus-pogo-dynamic-input.patch](scripts/patches/oneplus-pogo-dynamic-input.patch) 隐藏未连接状态的虚拟 Pogo 键盘，从而允许 KDE 虚拟键盘（24.04 为 `maliit-keyboard`，26.04 为 `plasma-keyboard`）接管触控输入并在接入实体键盘后自动切回 `fcitx5`。
+- **拼音打不出中文**：先在终端确认 `fcitx5-diagnose` 能跑通、`/home/ubuntu/.config/plasma-localerc` 里 `LANG` 为 `zh_CN.UTF-8`。中文/输入法这块的关键是镜像里 `dpkg.cfg.d/excludes` 的 locale 排除规则必须删掉，否则 `plasma-workspace-data` 的 zh_CN 统计会被丢掉。
+- **虚拟键盘不弹**：属于附加项，不影响拼音。平板模式下可看 `systemctl --user status caihong-im-auto.service`；就算 KWin 6 没拉起来 `plasma-keyboard`，接磁吸键盘照常用 `fcitx5`。
 - **文字花屏 / 窗口闪烁**：检查 `/etc/environment.d/90-caihong-display.conf` 中 `KWIN_DRM_PREFER_COLOR_DEPTH=24`、`FD_MESA_DEBUG=noubwc`、`WEBKIT_DISABLE_DMABUF_RENDERER=1`、`QT_QPA_PLATFORM=wayland;xcb` 及 `kwinrc` 中 `AllowTearing=false` 是否生效。26.04 上 KWin 6 走 QRHI，另需确认 `QSG_RHI_BACKEND=opengl`（freedreno 上 Vulkan 后端不稳）。
 </details>
 
