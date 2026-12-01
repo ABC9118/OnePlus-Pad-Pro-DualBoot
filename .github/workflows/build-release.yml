@@ -37,11 +37,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Free disk space
+      - name: Runner info
         run: |
+          uname -a
+          nproc
+          free -g
+          df -h /
+          df -i /
+
+      - name: Free disk space
+run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
             /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/.ghcup \
-            /opt/az /usr/lib/jvm 2>/dev/null || true
+            /opt/az /usr/lib/jvm /usr/lib/mono /usr/local/lib/node_modules 2>/dev/null || true
+          sudo apt-get clean
           df -h /
 
       - name: Install build dependencies
@@ -54,14 +63,17 @@ jobs:
           # 脚本硬编码了 aarch64-linux-gnu- 前缀；arm64 runner 上装不到交叉包时，
           # 用本机 gcc 建同名软链接顶替（原生编译，产物一致）
           if ! command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
-            if ! sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu; then
-              mkdir -p "$HOME/crossbin"
-              for t in gcc g++ ld ar as nm objcopy objdump strip; do
-                ln -sf "$(command -v "$t")" "$HOME/crossbin/aarch64-linux-gnu-$t"
-              done
-              echo "$HOME/crossbin" >> "$GITHUB_PATH"
-              export PATH="$HOME/crossbin:$PATH"
-            fi
+            sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu || true
+          fi
+          if ! command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
+            echo "cross gcc unavailable, falling back to native gcc"
+            mkdir -p "$HOME/crossbin"
+for t in gcc g++ ld ar as nm objcopy objdump strip readelf; do
+              p="$(command -v "$t" || true)"
+              [ -n "$p" ] && ln -sf "$p" "$HOME/crossbin/aarch64-linux-gnu-$t"
+            done
+            echo "$HOME/crossbin" >> "$GITHUB_PATH"
+            export PATH="$HOME/crossbin:$PATH"
           fi
           aarch64-linux-gnu-gcc --version | head -1
 
@@ -73,12 +85,15 @@ jobs:
 
       - name: Build kernel and boot image
         run: |
+          set -o pipefail
+          # deploy/boot 被 .gitignore 忽略、且 git 不保存空目录，克隆下来不存在，必须自己建
+          mkdir -p deploy/boot out
           sudo -E ROOTFS_REPO="$PWD/caihong-linux-rootfs" \
-            bash scripts/build_kernel_snapd.sh
+            bash scripts/build_kernel_snapd.sh 2>&1 | tee "$RUNNER_TEMP/kernel-build.log"
 
       - name: Collect kernel outputs
         run: |
-          set -euo pipefail
+set -euo pipefail
           sudo chown -R "$USER:$USER" /var/cache/caihong_kernel_build
           mkdir -p out
           cp deploy/boot/caihong-boot-linux.img out/
@@ -89,7 +104,38 @@ jobs:
           ls -lh out
           df -h /
 
+      # 失败时把现场写进 job summary（该页面匿名可读），不看日志也能定位
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          {
+            echo '## kernel job failed'
+            echo
+            echo '### runner'
+            echo '```'
+            nproc || true
+            free -g || true
+            df -h / || true
+            df -i / || true
+            echo '```'
+            echo '### build root usage'
+            echo '```'
+            sudo du -sh /var/cache/caihong_kernel_build 2>/dev/null || true
+            sudo du -sh /var/cache/caihong_kernel_build/* 2>/dev/null || true
+ls -lh deploy/boot 2>/dev/null || true
+            echo '```'
+            echo '### toolchain'
+            echo '```'
+            aarch64-linux-gnu-gcc --version 2>&1 | head -1 || true
+            echo '```'
+            echo '### last 150 lines of build log'
+            echo '```'
+            tail -n 150 "$RUNNER_TEMP/kernel-build.log" 2>/dev/null || echo '(no log captured)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v4
+        if: success()
         with:
           name: kernel-output
           path: out/*
@@ -107,11 +153,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Runner info
+run: |
+          uname -a
+          nproc
+          free -g
+          df -h /
+          df -i /
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
             /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/.ghcup \
-            /opt/az /usr/lib/jvm 2>/dev/null || true
+            /opt/az /usr/lib/jvm /usr/lib/mono /usr/local/lib/node_modules 2>/dev/null || true
+          sudo apt-get clean
           df -h /
 
       - name: Install build dependencies
@@ -131,7 +186,7 @@ jobs:
 
       # 顺序要紧：先放自编的 boot 镜像，再下上游资产，
       # download_assets.py 遇到已存在且 >1MB 的文件会跳过，不会覆盖
-      - name: Stage kernel artifacts
+- name: Stage kernel artifacts
         run: |
           set -euo pipefail
           mkdir -p deploy/boot
@@ -157,7 +212,7 @@ jobs:
           df -h /
 
       - name: Download Ubuntu base rootfs
-        run: |
+run: |
           set -euo pipefail
           mkdir -p deploy/rootfs
           BASE="$(curl -fsSL https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ \
@@ -171,13 +226,14 @@ jobs:
 
       - name: Build KDE Plasma rootfs
         run: |
+          set -o pipefail
           sudo -E ARCH_RAW=/var/cache/arch.raw.img \
             BASE_TARBALL="$BASE_TARBALL" \
             PLATFORM_TAR="$PWD/deploy/boot/caihong-platform-assets.tar.zst" \
-            bash scripts/build_ubuntu24_kde_clean.sh
+            bash scripts/build_ubuntu24_kde_clean.sh 2>&1 | tee "$RUNNER_TEMP/rootfs-build.log"
 
       # 上面那步会把 Arch 参考镜像里的同名内核模块带进来，必须换成这次编的
-      - name: Swap in freshly built kernel modules
+- name: Swap in freshly built kernel modules
         run: |
           set -euo pipefail
           sudo rm -rf /var/cache/ubuntu_kde_build/usr/lib/modules/*
@@ -187,7 +243,10 @@ jobs:
           sudo ls -1 /var/cache/ubuntu_kde_build/usr/lib/modules
 
       - name: Repack and verify rootfs
-        run: sudo -E ARCH_RAW=/var/cache/arch.raw.img bash scripts/fast_pack_and_verify.sh
+        run: |
+          set -o pipefail
+          sudo -E ARCH_RAW=/var/cache/arch.raw.img \
+            bash scripts/fast_pack_and_verify.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
 
       - name: Compress and split release assets
         run: |
@@ -198,7 +257,7 @@ jobs:
           zstd -19 -T0 -q -f "$IMG" -o "$IMG.zst"
           rm -f "$IMG"
           split -b 1900M -d --numeric-suffixes=0 --suffix-length=2 \
-            "$IMG.zst" "$IMG.zst.part-"
+"$IMG.zst" "$IMG.zst.part-"
           rm -f "$IMG.zst"
           sha256sum "$IMG".zst.part-* ../boot/caihong-boot-linux.img > SHA256SUMS
           {
@@ -219,7 +278,7 @@ jobs:
             echo
             echo "> rootfs 已按 1900 MB 切分，合并："
             echo '> `cat caihong-ubuntu24-rootfs.ext4.sparse.img.zst.part-* > rootfs.ext4.sparse.img.zst`'
-            echo
+echo
             echo '## 校验'
             echo
             echo '```'
@@ -229,7 +288,31 @@ jobs:
           ls -lh
           df -h /
 
-      - name: Free space before upload
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          {
+            echo '## rootfs job failed'
+            echo
+            echo '### runner'
+            echo '```'
+            nproc || true
+            free -g || true
+            df -h / || true
+            echo '```'
+            echo '### usage'
+            echo '```'
+            sudo du -sh /var/cache/* 2>/dev/null || true
+            sudo du -sh /var/cache/ubuntu_kde_build 2>/dev/null || true
+            mount | grep -E 'arch_mnt|ubuntu_kde_mnt|ubuntu_kde_build' || true
+            echo '```'
+            echo '### last 150 lines of rootfs log'
+            echo '```'
+            tail -n 150 "$RUNNER_TEMP/rootfs-build.log" 2>/dev/null || echo '(no log captured)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+- name: Free space before upload
+        if: success()
         run: |
           sudo umount -lf /var/cache/arch_mnt 2>/dev/null || true
           sudo umount -lf /var/cache/ubuntu_kde_mnt 2>/dev/null || true
@@ -238,7 +321,7 @@ jobs:
           df -h /
 
       - name: Publish GitHub release
-        if: github.event_name == 'push' || inputs.publish
+        if: success() && (github.event_name == 'push' || inputs.publish)
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ inputs.release_tag }}
@@ -256,7 +339,7 @@ jobs:
           fi
 
       - name: Upload artifacts (manual run without publish)
-        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        if: success() && github.event_name == 'workflow_dispatch' && !inputs.publish
         uses: actions/upload-artifact@v4
         with:
           name: caihong-ubuntu24-kde-${{ github.run_id }}
