@@ -12,9 +12,26 @@ RAW_IMG="${RAW_IMG:-/var/cache/ubuntu24_kde_raw.img}"
 SPARSE_IMG="${SPARSE_IMG:-$SCRIPT_DIR/../deploy/rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img}"
 MNT="/var/cache/verify_kde_mnt"
 
+# 先确认镜像真的在。产物改名而这里的默认值没跟着改时，
+# 原来会只在 mount 处丢一句 "failed to setup loop device" 然后 exit 32，
+# 报错位置离真因很远。
+if [ ! -f "$RAW_IMG" ]; then
+    echo "[FATAL] 找不到要校验的镜像：$RAW_IMG" >&2
+    echo "        这里取的是 profile 注入的 RAW_IMG，先确认构建产物名与 profile 一致" >&2
+    echo "        同目录现有文件：" >&2
+    ls -lh "$(dirname "$RAW_IMG")" 2>/dev/null | tail -20 >&2 || true
+    exit 1
+fi
+
 mkdir -p "$MNT"
 if ! mountpoint -q "$MNT"; then
-    mount -o loop,ro "$RAW_IMG" "$MNT"
+    if ! mount -o loop,ro "$RAW_IMG" "$MNT"; then
+        echo "[FATAL] 挂载失败：$RAW_IMG" >&2
+        echo "        可能是 loop 设备不可用，或镜像不是 ext4" >&2
+        file "$RAW_IMG" >&2 || true
+        losetup -af >&2 || true
+        exit 1
+    fi
 fi
 
 cleanup() {
