@@ -6,9 +6,9 @@ ROOTFS="${ROOTFS:-/var/cache/ubuntu_kde_build}"
 ARCH_MNT="${ARCH_MNT:-/var/cache/arch_mnt}"
 WORKSPACE="${WORKSPACE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 REPO_ARCH="${REPO_ARCH:-$WORKSPACE/caihong-linux-rootfs/rootfs/archlinuxarm}"
-RAW_IMG="${RAW_IMG:-/var/cache/ubuntu24_kde_raw.img}"
-SPARSE_LOCAL="${SPARSE_LOCAL:-/var/cache/caihong-ubuntu24-kde.ext4.sparse.img}"
-SPARSE_OUT="${SPARSE_OUT:-$WORKSPACE/deploy/rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img}"
+RAW_IMG="${RAW_IMG:-/var/cache/ubuntu26_kde_raw.img}"
+SPARSE_LOCAL="${SPARSE_LOCAL:-/var/cache/caihong-ubuntu26-kde.ext4.sparse.img}"
+SPARSE_OUT="${SPARSE_OUT:-$WORKSPACE/deploy/rootfs/caihong-ubuntu26-rootfs.ext4.sparse.img}"
 ADB_PUBKEY="${ADB_PUBKEY:-$HOME/.android/adbkey.pub}"
 
 mkdir -p "$ARCH_MNT" "$(dirname "$SPARSE_OUT")"
@@ -102,6 +102,112 @@ sed -i \
     -e 's#/usr/bin/dnsmasq#/usr/sbin/dnsmasq#g' \
     "$ROOTFS/etc/systemd/system/caihong-hotspot.service"
 
+# ---------------------------------------------------------------------------
+# Fix 5: 设备层补齐（对齐上游 caihong-platform 的 rootfs/archlinuxarm 全量默认值）
+#
+# 上游把整棵 rootfs/archlinuxarm 打进 caihong-platform 包，所以那份 git 树就是
+# 「已确认可用」的设备层真源。我们之前只挑了零星几个 unit，导致充电阈值恢复、
+# 触摸矩阵校正、手电筒面板部件、关机超时这些都没进镜像。
+# ---------------------------------------------------------------------------
+PLASMA6=0
+if [ -f "$ROOTFS/usr/share/wayland-sessions/plasma.desktop" ]; then
+    PLASMA6=1
+fi
+
+# 5.1 触摸 / 手写笔矩阵校正。之前按「GNOME 专用」删掉了，但上游 KDE 树一直保留：
+#     它只在输出画幅与 3000x2120 面板比例不一致（黑边/居中缩放）时才重算
+#     calibrationMatrix，原生分辨率下是空操作，留着不亏。
+for f in \
+    usr/local/sbin/caihong-display-input \
+    etc/systemd/user/caihong-display-input.service \
+    etc/xdg/autostart/caihong-display-input.desktop; do
+    [ -f "$REPO_ARCH/$f" ] || continue
+    mkdir -p "$ROOTFS/$(dirname "$f")"
+    cp -f "$REPO_ARCH/$f" "$ROOTFS/$f"
+    sed -i \
+        -e 's#/home/alarm#/home/ubuntu#g' \
+        -e 's/-o alarm -g alarm/-o ubuntu -g ubuntu/g' \
+        -e 's/chown alarm:alarm/chown ubuntu:ubuntu/g' \
+        -e 's/^User=alarm$/User=ubuntu/' \
+        "$ROOTFS/$f"
+done
+if [ -f "$ROOTFS/usr/local/sbin/caihong-display-input" ]; then
+    chmod 755 "$ROOTFS/usr/local/sbin/caihong-display-input"
+    chmod 644 "$ROOTFS/etc/systemd/user/caihong-display-input.service" 2>/dev/null || true
+    chmod 644 "$ROOTFS/etc/xdg/autostart/caihong-display-input.desktop" 2>/dev/null || true
+    mkdir -p "$ROOTFS/home/ubuntu/.config/systemd/user/graphical-session.target.wants"
+    ln -sf /etc/systemd/user/caihong-display-input.service \
+        "$ROOTFS/home/ubuntu/.config/systemd/user/graphical-session.target.wants/caihong-display-input.service"
+    # 宿主机上没有 ubuntu 用户（runner 是 runner），必须 chroot 进去改属主
+    chroot "$ROOTFS" chown -R ubuntu:ubuntu /home/ubuntu/.config/systemd
+fi
+
+# 5.2 充电：caihong-charge 的脚本和 unit 一直都在，但从没 enable，所以
+#     `caihong charge limit 20 80 --save` 保存的阈值重启就丢。这里补 enable，
+#     同时把上游可选的 autocharge 守护进程带上并【保持关闭】：镜像绝不自己限充。
+for f in \
+    usr/local/sbin/caihong-autocharge \
+    etc/caihong-autocharge.json \
+    etc/systemd/system/caihong-autocharge.service; do
+    [ -f "$REPO_ARCH/$f" ] || continue
+    mkdir -p "$ROOTFS/$(dirname "$f")"
+    cp -f "$REPO_ARCH/$f" "$ROOTFS/$f"
+    sed -i 's/\r$//' "$ROOTFS/$f"
+done
+if [ -f "$ROOTFS/usr/local/sbin/caihong-autocharge" ]; then
+    chmod 755 "$ROOTFS/usr/local/sbin/caihong-autocharge"
+fi
+chmod 644 "$ROOTFS/etc/caihong-autocharge.json" 2>/dev/null || true
+chmod 644 "$ROOTFS/etc/systemd/system/caihong-autocharge.service" 2>/dev/null || true
+mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
+ln -sf /etc/systemd/system/caihong-charge.service \
+    "$ROOTFS/etc/systemd/system/multi-user.target.wants/caihong-charge.service"
+rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/caihong-autocharge.service"
+# 镜像里绝不预置已保存的限充配置：首次开机必须是原厂充电策略
+rm -f "$ROOTFS/etc/caihong-charge.json"
+
+# 5.3 关机/重启不再吊死：gunyah_wdt 只认 <=32s，上游把 watchdog 压到 25s，
+#     另外给 stop / job 加了 30s / 60s 硬上限。
+for f in \
+    etc/systemd/system.conf.d/10-caihong-reboot-watchdog.conf \
+    etc/systemd/system.conf.d/10-caihong-shutdown-timeouts.conf \
+    etc/systemd/system/service.d/10-caihong-stop-timeout.conf \
+    etc/systemd/system/poweroff.target.d/10-caihong-job-timeout.conf \
+    etc/systemd/system/reboot.target.d/10-caihong-job-timeout.conf \
+    etc/systemd/user/app.slice.d/50-caihong-scheduling.conf \
+    etc/systemd/user/background.slice.d/50-caihong-scheduling.conf \
+    etc/systemd/user/session.slice.d/50-caihong-scheduling.conf; do
+    [ -f "$REPO_ARCH/$f" ] || continue
+    mkdir -p "$ROOTFS/$(dirname "$f")"
+    cp -f "$REPO_ARCH/$f" "$ROOTFS/$f"
+done
+
+# 5.4 手电筒改成 Plasma 面板小部件（metadata 要求 Plasma API >= 6.0，只在 6 上装）。
+#     首登助手用 plasmashell 的 evaluateScript 把部件挂到面板，带 marker 不会重复添加。
+if [ "$PLASMA6" = 1 ] && [ -d "$REPO_ARCH/usr/share/plasma/plasmoids/org.ahaan.flashlight" ]; then
+    mkdir -p "$ROOTFS/usr/share/plasma/plasmoids"
+    cp -a "$REPO_ARCH/usr/share/plasma/plasmoids/org.ahaan.flashlight" \
+        "$ROOTFS/usr/share/plasma/plasmoids/"
+    chown -R 0:0 "$ROOTFS/usr/share/plasma/plasmoids/org.ahaan.flashlight" 2>/dev/null || true
+    for f in \
+        usr/local/sbin/caihong-flashlight-panel \
+        etc/xdg/autostart/caihong-flashlight-panel.desktop; do
+        [ -f "$REPO_ARCH/$f" ] || continue
+        mkdir -p "$ROOTFS/$(dirname "$f")"
+        cp -f "$REPO_ARCH/$f" "$ROOTFS/$f"
+        sed -i \
+            -e 's#/home/alarm#/home/ubuntu#g' \
+            -e 's/-o alarm -g alarm/-o ubuntu -g ubuntu/g' \
+            "$ROOTFS/$f"
+    done
+    chmod 755 "$ROOTFS/usr/local/sbin/caihong-flashlight-panel" 2>/dev/null || true
+    chmod 644 "$ROOTFS/etc/xdg/autostart/caihong-flashlight-panel.desktop" 2>/dev/null || true
+fi
+
+# 5.5 自动亮度：build 阶段跑过一次，这里在脚本/路径都就位后再跑一遍（幂等：
+#     已有原厂曲线会直接跳过），保证 kwinoutputconfig.json 里一定带自动亮度。
+chroot "$ROOTFS" /usr/local/sbin/caihong-fix-kwin-brightness || true
+
 cat << 'EOF' > "$ROOTFS/etc/ld.so.conf.d/caihong.conf"
 /usr/local/lib
 /usr/local/lib/caihong-ssc
@@ -139,4 +245,8 @@ cp -f "$SPARSE_LOCAL" "$SPARSE_OUT"
 
 echo "[5/5] Running full verification..."
 sed -i 's/\r$//' "$WORKSPACE/scripts/verify_ubuntu_kde_rootfs.sh"
+# 必须盯刚产出的那个文件：profile 里的 SPARSE_IMG 是裸名，从仓库根解析会命中
+# build 阶段留在 CWD 的同名中间镜像（块布局不同），报出来的错会完全指向错的方向。
+export SPARSE_IMG="$SPARSE_OUT"
+echo "verify target: $SPARSE_IMG"
 bash "$WORKSPACE/scripts/verify_ubuntu_kde_rootfs.sh"
