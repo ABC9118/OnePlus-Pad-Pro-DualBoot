@@ -31,6 +31,16 @@ on:
         type: string
         required: false
         default: ''
+      user_password:
+        description: '普通账号 ubuntu 的密码；留空 = ubuntu（⚠ 明文记录在 run 页面，建议用一次性密码，进系统后再改）'
+        type: string
+        required: false
+        default: ''
+      root_password:
+        description: 'root 密码；留空 = root（⚠ 同上）'
+        type: string
+        required: false
+        default: ''
       release_tag:
         description: '要创建/更新的 Release tag（publish=true 时生效）；必须含 -2404 或 -2604，留空自动生成'
         type: string
@@ -190,6 +200,8 @@ jobs:
         id: profile
         env:
           INPUT_VER: ${{ inputs.ubuntu_version }}
+          IN_USER_PW: ${{ inputs.user_password }}
+          IN_ROOT_PW: ${{ inputs.root_password }}
         run: |
           set -euo pipefail
           VER="${INPUT_VER:-}"
@@ -216,6 +228,11 @@ jobs:
             echo "| 入口 | \`$ENTRY\` |"
             echo "| 产物 | \`$SPARSE_IMG\` |"
             echo "| 内核来源 | \`${{ inputs.kernel_mode || 'build' }}\` |"
+            if [ -n "${IN_USER_PW}${IN_ROOT_PW}" ]; then
+              echo "| 账号密码 | 已按输入自定义 |"
+            else
+              echo "| 账号密码 | 默认（ubuntu/ubuntu，root/root） |"
+            fi
             echo
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -371,6 +388,26 @@ jobs:
           sudo chroot /var/cache/ubuntu_kde_build depmod -a "$KVER"
           sudo ls -1 /var/cache/ubuntu_kde_build/usr/lib/modules
 
+      # 自定义密码：在打镜像前直接改进 rootfs，省掉刷完再手动 passwd
+      - name: Apply custom account passwords
+        if: inputs.user_password != '' || inputs.root_password != ''
+        env:
+          IN_USER_PW: ${{ inputs.user_password }}
+          IN_ROOT_PW: ${{ inputs.root_password }}
+        run: |
+          set -euo pipefail
+          : "${IN_USER_PW:=ubuntu}"
+          : "${IN_ROOT_PW:=root}"
+          for pw in "$IN_USER_PW" "$IN_ROOT_PW"; do
+            if printf '%s' "$pw" | grep -q '[[:cntrl:]:]'; then
+              echo "::error::密码不能包含冒号或控制字符（chpasswd 用冒号分隔，换行会截断）"
+              exit 1
+            fi
+          done
+          printf 'ubuntu:%s\nroot:%s\n' "$IN_USER_PW" "$IN_ROOT_PW" \
+            | sudo chroot /var/cache/ubuntu_kde_build chpasswd
+          echo "已写入自定义账号密码（不打印明文）"
+
       - name: Repack and verify rootfs
         run: |
           set -o pipefail
@@ -405,7 +442,7 @@ jobs:
             echo "cat $SPARSE_IMG.zst.part-* > rootfs.zst"
             echo "zstd -d -f rootfs.zst -o $SPARSE_IMG"
             echo
-            echo "# 1) 建 100 GB 的 linux 分区（官方 Recovery 无 parted，本机走 9008/EDL 重刷分区表；命令见 deploy/README.md）"
+            echo "# 1) 建 100 GB 的 linux 分区（官方 Recovery 无 parted，走 GPT+dd 方案，命令见 deploy/00_repartition_guide.md）"
             echo "# 2) 关闭 Slot B 的 AVB 校验并擦掉安卓 DTBO"
             echo "fastboot --disable-verity --disable-verification flash vbmeta_b vbmeta_disabled_b.img"
             echo "fastboot erase dtbo_b"
