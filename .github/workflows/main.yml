@@ -143,7 +143,7 @@ jobs:
           retention-days: 7
 
   # ============================================================
-  # 2. 打 Ubuntu 24.04 KDE rootfs → 压缩切分 → 发 Release
+  # 2. 打 Ubuntu 26.04 KDE rootfs → 压缩切分 → 发 Release
   # ============================================================
   rootfs:
     name: Build Ubuntu KDE rootfs and publish
@@ -215,12 +215,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p deploy/rootfs
-          BASE="$(curl -fsSL https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ \
+          BASE="$(curl -fsSL https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/ \
             | grep -oE 'ubuntu-base-[0-9.]+-base-arm64\.tar\.gz' | sort -u | tail -1)"
           if [ -z "$BASE" ]; then echo "ubuntu-base not found on cdimage"; exit 1; fi
           echo "Ubuntu base: $BASE"
           curl -fL --retry 3 -o "deploy/rootfs/$BASE" \
-            "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/$BASE"
+            "https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/$BASE"
           echo "BASE_TARBALL=$PWD/deploy/rootfs/$BASE" >> "$GITHUB_ENV"
           ls -lh "deploy/rootfs/$BASE"
 
@@ -230,7 +230,7 @@ jobs:
           sudo -E ARCH_RAW=/var/cache/arch.raw.img \
             BASE_TARBALL="$BASE_TARBALL" \
             PLATFORM_TAR="$PWD/deploy/boot/caihong-platform-assets.tar.zst" \
-            bash scripts/build_ubuntu24_kde_clean.sh 2>&1 | tee "$RUNNER_TEMP/rootfs-build.log"
+            bash scripts/build_ubuntu26_kde.sh 2>&1 | tee "$RUNNER_TEMP/rootfs-build.log"
 
       # 上面那步会把 Arch 参考镜像里的同名内核模块带进来，必须换成这次编的
       - name: Swap in freshly built kernel modules
@@ -252,7 +252,7 @@ jobs:
         run: |
           set -euo pipefail
           cd deploy/rootfs
-          IMG=caihong-ubuntu24-rootfs.ext4.sparse.img
+          IMG=caihong-ubuntu26-rootfs.ext4.sparse.img
           test -f "$IMG"
           zstd -19 -T0 -q -f "$IMG" -o "$IMG.zst"
           rm -f "$IMG"
@@ -261,7 +261,7 @@ jobs:
           rm -f "$IMG.zst"
           sha256sum "$IMG".zst.part-* ../boot/caihong-boot-linux.img > SHA256SUMS
           {
-            echo "# Caihong Ubuntu 24.04 (KDE Plasma) 双系统镜像"
+            echo "# Caihong Ubuntu 26.04 (KDE Plasma 6) 双系统镜像"
             echo
             echo "- 内核：\`$KVER\`（144Hz / 闪光灯 / Pogo 动态输入补丁）"
             echo "- 构建：$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -273,11 +273,11 @@ jobs:
             echo '2. `fastboot --disable-verity --disable-verification flash vbmeta_b vbmeta_disabled_b.img`'
             echo '3. `fastboot erase dtbo_b`'
             echo '4. `fastboot flash boot_b caihong-boot-linux.img`'
-            echo '5. `fastboot flash linux caihong-ubuntu24-rootfs.ext4.sparse.img`'
+            echo '5. `fastboot flash linux caihong-ubuntu26-rootfs.ext4.sparse.img`'
             echo '6. `fastboot --set-active=b && fastboot reboot`'
             echo
             echo "> rootfs 已按 1900 MB 切分，合并："
-            echo '> `cat caihong-ubuntu24-rootfs.ext4.sparse.img.zst.part-* > rootfs.ext4.sparse.img.zst`'
+            echo '> `cat caihong-ubuntu26-rootfs.ext4.sparse.img.zst.part-* > rootfs.ext4.sparse.img.zst`'
             echo
             echo '## 校验'
             echo
@@ -317,7 +317,7 @@ jobs:
         run: |
           sudo umount -lf /var/cache/arch_mnt 2>/dev/null || true
           sudo umount -lf /var/cache/ubuntu_kde_mnt 2>/dev/null || true
-          sudo rm -rf /var/cache/arch.raw.img /var/cache/ubuntu24_kde_raw.img \
+          sudo rm -rf /var/cache/arch.raw.img /var/cache/ubuntu26_kde_raw.img \
             /var/cache/ubuntu_kde_build /var/cache/caihong_kernel_build
           df -h /
 
@@ -335,7 +335,7 @@ jobs:
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
             gh release create "$TAG" "${ASSETS[@]}" \
-              --title "Caihong Ubuntu 24.04 $TAG" \
+              --title "Caihong Ubuntu 26.04 $TAG" \
               --notes-file deploy/rootfs/RELEASE_NOTES.md
           fi
 
@@ -343,7 +343,7 @@ jobs:
         if: success() && github.event_name == 'workflow_dispatch' && !inputs.publish
         uses: actions/upload-artifact@v4
         with:
-          name: caihong-ubuntu24-kde-${{ github.run_id }}
+          name: caihong-ubuntu26-kde-${{ github.run_id }}
           path: |
             deploy/boot/caihong-boot-linux.img
             deploy/rootfs/*.part-*
