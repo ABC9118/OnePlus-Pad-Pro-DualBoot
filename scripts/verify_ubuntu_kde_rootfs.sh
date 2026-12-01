@@ -4,12 +4,12 @@ set -euo pipefail
 export LC_ALL=C
 
 echo "===================================================================="
-echo " Verifying Pure KDE Plasma Ubuntu 26.04 Rootfs for Caihong"
+echo " Verifying Pure KDE Plasma Ubuntu 24.04 Rootfs for Caihong"
 echo "===================================================================="
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-RAW_IMG="${RAW_IMG:-/var/cache/ubuntu26_kde_raw.img}"
-SPARSE_IMG="${SPARSE_IMG:-caihong-ubuntu26-rootfs.ext4.sparse.img}"
+RAW_IMG="${RAW_IMG:-/var/cache/ubuntu24_kde_raw.img}"
+SPARSE_IMG="${SPARSE_IMG:-caihong-ubuntu24-rootfs.ext4.sparse.img}"
 
 # profile 里的 SPARSE_IMG 是裸文件名（发布步骤会先 cd 到 deploy/rootfs 再用）。
 # 但在仓库根直接跑本脚本时，裸名会解析到 build 阶段留在 CWD 的同名中间镜像——
@@ -134,13 +134,13 @@ else
     pass "/etc/alsa/state-daemon.conf removed"
 fi
 
-echo "--- 4. Checking KDE Plasma 6 Wayland, SDDM, OSK & Scaling ---"
+echo "--- 4. Checking KDE Plasma 5.27 Wayland, SDDM, OSK & Scaling ---"
 for f in \
-    "/usr/share/wayland-sessions/plasma.desktop" \
+    "/usr/share/wayland-sessions/plasmawayland.desktop" \
     "/usr/bin/kwin_wayland" \
     "/usr/bin/plasmashell" \
     "/usr/bin/kscreen-doctor" \
-    "/usr/bin/plasma-keyboard" \
+    "/usr/bin/maliit-keyboard" \
     "/usr/bin/pkexec" \
     "/etc/sddm.conf.d/caihong-kde.conf" \
     "/home/ubuntu/.config/kwinrc" \
@@ -287,7 +287,8 @@ fi
 
 if [ -d "$MNT/usr/share/plasma/plasmoids/org.ahaan.flashlight" ]; then
     if [ -x "$MNT/usr/local/sbin/caihong-flashlight-panel" ] \
-       && [ -f "$MNT/etc/xdg/autostart/caihong-flashlight-panel.desktop" ]; then
+       && [ -f "$MNT/etc/xdg/autostart/caihong-flashlight-panel.desktop" ] \
+       && [ -f "$MNT/usr/lib/udev/rules.d/99-caihong-flashlight.rules" ]; then
         pass "flashlight Plasma applet installed (auto-added to the panel on first login)"
     else
         fail "flashlight applet present but the first-login panel helper is missing"
