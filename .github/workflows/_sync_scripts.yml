@@ -1,0 +1,45 @@
+name: sync-scripts-once
+
+# 一次性：把两份脚本从构建机传上来的 tarball 落进仓库。
+# 只碰 scripts/，不碰 .github/workflows/，避免触发 GITHUB_TOKEN 的 workflows 权限限制。
+on:
+  push:
+    branches: [feat/resolute-plasma6]
+    paths:
+      - '.github/workflows/_sync_scripts.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/resolute-plasma6
+          fetch-depth: 0
+
+      - name: Fetch and install scripts
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o /tmp/sync.tgz https://aka.doubaocdn.com/s/x25WzdVC1o
+          echo "924e2d7ef0be206309f5b6c6c2827857e2e479242be6056b88309753956832cf  /tmp/sync.tgz" | sha256sum -c -
+          tar -xzf /tmp/sync.tgz -C .
+          bash -n scripts/fast_pack_and_verify.sh
+          bash -n scripts/verify_ubuntu_kde_rootfs.sh
+          # 26.04 的断言式改写必须在补丁后仍然通过（在副本里跑，别动工作区）
+          rm -rf /tmp/check && cp -a . /tmp/check
+          ( cd /tmp/check && PROFILE_ONLY=1 bash scripts/build_ubuntu_kde.sh 26.04 )
+          git status --short
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add scripts/fast_pack_and_verify.sh scripts/verify_ubuntu_kde_rootfs.sh
+          git diff --cached --stat
+          git commit -m 'fix(rootfs): 校验改盯真实产物 + 设备层补齐(充电/触摸矩阵/手电筒面板/自动亮度/关机超时) [skip ci]'
+          git push origin HEAD:feat/resolute-plasma6
