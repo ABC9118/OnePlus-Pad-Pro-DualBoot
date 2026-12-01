@@ -70,6 +70,16 @@ exit 101
 EOF
 chmod +x "$ROOTFS/usr/sbin/policy-rc.d"
 
+# Ubuntu base 自带的 dpkg 规则会丢弃所有 .mo 翻译，导致 KDE 界面永久英文。
+# 必须在 apt 安装之前放开，否则 plasma-workspace-data 里的 zh_CN 译文根本不会落地。
+if [ -f "$ROOTFS/etc/dpkg/dpkg.cfg.d/excludes" ]; then
+    grep -vxF 'path-exclude=/usr/share/locale/*/LC_MESSAGES/*.mo' \
+        "$ROOTFS/etc/dpkg/dpkg.cfg.d/excludes" \
+        > "$ROOTFS/etc/dpkg/dpkg.cfg.d/excludes.new" || true
+    mv "$ROOTFS/etc/dpkg/dpkg.cfg.d/excludes.new" "$ROOTFS/etc/dpkg/dpkg.cfg.d/excludes"
+    echo "[i18n] 已移除 dpkg 的 locale 排除规则，剩余 path-exclude 条数: $(grep -c '^path-exclude' "$ROOTFS/etc/dpkg/dpkg.cfg.d/excludes" || true)"
+fi
+
 # Configure fastest ARM64 Ubuntu mirror (Aliyun)
 cat << 'EOF' > "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources"
 Types: deb
@@ -116,6 +126,8 @@ if [ ! -x "$ROOTFS/usr/bin/plasmashell" ]; then
         polkit-kde-agent-1 xdg-desktop-portal xdg-desktop-portal-kde xdg-user-dirs \
         maliit-keyboard qtvirtualkeyboard-plugin qtwayland5 layer-shell-qt \
         fcitx5 fcitx5-chinese-addons kde-config-fcitx5 \
+        fcitx5-frontend-qt5 fcitx5-frontend-qt6 fcitx5-frontend-gtk3 \
+        qttranslations5-l10n \
         dolphin konsole kate kde-spectacle ark okular gwenview kcalc \
         xwayland xserver-xorg-core xserver-xorg-input-libinput \
         v4l-utils gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
@@ -413,9 +425,20 @@ chmod 755 "$ROOTFS/etc/NetworkManager/dispatcher.d/10-caihong-wifi-regdom"
 echo "[6/10] Configuring KDE Plasma 5.27 Wayland, SDDM, Touch OSK, and 200% Display Scaling..."
 # Configure Locale and Timezone
 chroot "$ROOTFS" locale-gen en_US.UTF-8 zh_CN.UTF-8
+chroot "$ROOTFS" locale -a | grep -qi '^zh_CN' || { echo "[i18n] zh_CN.UTF-8 未生成，构建中止"; exit 1; }
 cat << 'EOF' > "$ROOTFS/etc/default/locale"
 LANG=zh_CN.UTF-8
 LANGUAGE=zh_CN:zh:en_US:en
+EOF
+# Plasma 自身的界面语言：plasmashell/kwin 优先读 plasma-localerc，而不仅是 LANG。
+# 同时写进 /etc/skel，保证以后新建用户也是中文。
+mkdir -p "$ROOTFS/etc/skel/.config"
+cat << 'EOF' > "$ROOTFS/etc/skel/.config/plasma-localerc"
+[Formats]
+LANG=zh_CN.UTF-8
+
+[Translations]
+LANGUAGE=zh_CN:zh
 EOF
 ln -sf /usr/share/zoneinfo/Asia/Shanghai "$ROOTFS/etc/localtime"
 echo "OnePlus-Pad-Pro" > "$ROOTFS/etc/hostname"
@@ -474,6 +497,8 @@ WEBKIT_DISABLE_DMABUF_RENDERER=1
 QT_QPA_PLATFORM=wayland;xcb
 EOF
 cat << 'EOF' > "$UBU_CONFIG/environment.d/10-fcitx5.conf"
+QT_IM_MODULE=fcitx
+GTK_IM_MODULE=fcitx
 XMODIFIERS=@im=fcitx
 ELECTRON_OZONE_PLATFORM_HINT=auto
 WEBKIT_DISABLE_DMABUF_RENDERER=1
@@ -483,14 +508,43 @@ QT_QPA_PLATFORM=wayland;xcb
 EOF
 cat << 'EOF' > "$UBU_CONFIG/plasma-workspace/env/fcitx5.sh"
 #!/bin/sh
-unset GTK_IM_MODULE
-unset QT_IM_MODULE
+# 关键：Qt 应用必须显式指定输入法模块，否则 Plasma(Wayland) 下打不出中文
+export QT_IM_MODULE=fcitx
+export GTK_IM_MODULE=fcitx
 export XMODIFIERS=@im=fcitx
 export ELECTRON_OZONE_PLATFORM_HINT=auto
 export WEBKIT_DISABLE_DMABUF_RENDERER=1
 export KWIN_DRM_PREFER_COLOR_DEPTH=24
 export FD_MESA_DEBUG=noubwc
 export QT_QPA_PLATFORM="wayland;xcb"
+EOF
+# 预置 fcitx5 输入法组：默认带「拼音」，首次开机即可直接打中文，无需手动添加
+mkdir -p "$UBU_CONFIG/fcitx5"
+cat << 'EOF' > "$UBU_CONFIG/fcitx5/profile"
+[Groups/0]
+Name=Default
+Default Layout=us
+DefaultIM=pinyin
+
+[Groups/0/Items/0]
+Name=keyboard-us
+Layout=
+
+[Groups/0/Items/1]
+Name=pinyin
+Layout=
+
+[GroupOrder]
+0=Default
+EOF
+# Plasma 界面语言（用户级）
+mkdir -p "$UBU_CONFIG"
+cat << 'EOF' > "$UBU_CONFIG/plasma-localerc"
+[Formats]
+LANG=zh_CN.UTF-8
+
+[Translations]
+LANGUAGE=zh_CN:zh
 EOF
 chmod 0644 "$ROOTFS/etc/environment.d/90-caihong-display.conf" "$UBU_CONFIG/environment.d/10-fcitx5.conf" "$UBU_CONFIG/plasma-workspace/env/fcitx5.sh"
 
