@@ -10,7 +10,7 @@
 #
 # 被改写的文件（就地，只存在于 CI 的临时工作区）：
 #   scripts/build_ubuntu24_kde_clean.sh  包名 / apt suite / 会话名 / locale / 产物名
-#   scripts/verify_ubuntu_kde_rootfs.sh  会话文件与 OSK 二进制断言
+#   scripts/verify_ubuntu_kde_rootfs.sh  镜像路径 / 会话文件 / OSK 二进制断言
 #   scripts/fast_pack_and_verify.sh      产物文件名
 #
 # 环境变量 PROFILE_ONLY=1 时只做改写与自检，不进入构建（本地调试用）。
@@ -116,6 +116,11 @@ RULES_BUILD = [
 ]
 
 RULES_VERIFY = [
+    # verify 自己默认的镜像路径：漏改会去挂一个不存在的文件，mount 返回 32，
+    # 整个 job 报 "failed to setup loop device"（而镜像其实已经打好了）
+    ("/var/cache/ubuntu24_kde_raw.img", "/var/cache/ubuntu26_kde_raw.img", 1),
+    ("caihong-ubuntu24-rootfs.ext4.sparse.img",
+     "caihong-ubuntu26-rootfs.ext4.sparse.img", 1),
     ("plasmawayland.desktop", "plasma.desktop", 1),
     ("/usr/bin/maliit-keyboard", "/usr/bin/plasma-keyboard", 1),
     ("KDE Plasma 5.27 Wayland", "KDE Plasma 6 Wayland", 1),
@@ -134,8 +139,9 @@ print("[profile] 26.04 断言式改写完成")
 PY
 
     rc=0
-    # 该消失的必须消失
-    gone='maliit-keyboard|plasmawayland\.desktop|mesa-va-drivers|libkf5screen-bin|libqt6widgets6t64|libqt6openglwidgets6t64|Suites: noble'
+    # 该消失的必须消失。注意 caihong-libcamera-ubuntu24-arm64.tar.gz 这类是上游
+    # 固定资产名（24.04 编好的二进制，故意复用），不在检查范围内。
+    gone='maliit-keyboard|plasmawayland\.desktop|mesa-va-drivers|libkf5screen-bin|libqt6widgets6t64|libqt6openglwidgets6t64|Suites: noble|ubuntu24_kde_raw|ubuntu24-kde|caihong-ubuntu24-rootfs'
     if grep -nE "$gone" "$BUILD" "$VERIFY" "$PACK"; then
         echo "[profile] !! 仍有 24.04 残留"
         rc=1
@@ -147,7 +153,8 @@ PY
                'zh_CN.UTF-8 UTF-8'; do
         grep -qF "$pat" "$BUILD" || { echo "[profile] !! 构建脚本缺少 $pat"; rc=1; }
     done
-    for pat in 'plasma.desktop' '/usr/bin/plasma-keyboard'; do
+    for pat in 'plasma.desktop' '/usr/bin/plasma-keyboard' \
+               'ubuntu26_kde_raw.img' 'caihong-ubuntu26-rootfs.ext4.sparse.img'; do
         grep -qF "$pat" "$VERIFY" || { echo "[profile] !! verify 脚本缺少 $pat"; rc=1; }
     done
     [ "$rc" -eq 0 ] || exit 1
