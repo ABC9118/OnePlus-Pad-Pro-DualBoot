@@ -300,13 +300,16 @@ jobs:
             exit 0
           fi
 
-          # 直接按 artifact 名查：比按 run 列表猜更准，且天然排除已过期的
+          # 直接按 artifact 名查：比按 run 列表猜更准，且天然排除已过期的。
+          # 分支名必须经 env.BR 交给 jq：gh api 的 --jq 只吃一个表达式、没有 --arg，
+          # 写成 `--jq --arg br ...` 会让 "--arg" 被当成 jq 表达式，后三个参数变成多余
+          # 位置参数，cobra 直接报 "accepts 1 arg(s), received 4" 而整步失败。
           CAND="$(gh api \
             "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=kernel-output&per_page=100" \
-            --jq --arg br "$GITHUB_REF_NAME" '
+            | BR="$GITHUB_REF_NAME" jq -r '
               [ .artifacts[] | select(.expired == false) ]
               | sort_by(.created_at) | reverse
-              | (([ .[] | select(.workflow_run.head_branch == $br) ] | .[0]) // .[0])
+              | (([ .[] | select(.workflow_run.head_branch == env.BR) ] | .[0]) // .[0])
               | if . == null then ""
                 else "\(.workflow_run.id)|\(.workflow_run.head_sha)|\(.created_at)|\(.workflow_run.head_branch)"
                 end
