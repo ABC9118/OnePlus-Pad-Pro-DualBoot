@@ -4,12 +4,28 @@ set -euo pipefail
 export LC_ALL=C
 
 echo "===================================================================="
-echo " Verifying Pure KDE Plasma Ubuntu 24.04 Rootfs for Caihong"
+echo " Verifying Pure KDE Plasma Ubuntu 26.04 Rootfs for Caihong"
 echo "===================================================================="
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-RAW_IMG="${RAW_IMG:-/var/cache/ubuntu24_kde_raw.img}"
-SPARSE_IMG="${SPARSE_IMG:-$SCRIPT_DIR/../deploy/rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img}"
+RAW_IMG="${RAW_IMG:-/var/cache/ubuntu26_kde_raw.img}"
+SPARSE_IMG="${SPARSE_IMG:-caihong-ubuntu26-rootfs.ext4.sparse.img}"
+
+# profile 里的 SPARSE_IMG 是裸文件名（发布步骤会先 cd 到 deploy/rootfs 再用）。
+# 但在仓库根直接跑本脚本时，裸名会解析到 build 阶段留在 CWD 的同名中间镜像——
+# 那份图是加 adbd/npu/密码之前打的，块布局和随后重打的 RAW 对不上，
+# 于是检查必然报「metadata 落在 FILL/DONT_CARE 块里」，把真因埋得很深。
+case "$SPARSE_IMG" in
+    /*) ;;
+    *) SPARSE_IMG="$SCRIPT_DIR/../deploy/rootfs/$SPARSE_IMG" ;;
+esac
+if [ ! -f "$SPARSE_IMG" ]; then
+    echo "[FATAL] 找不到要校验的稀疏镜像：$SPARSE_IMG" >&2
+    echo "        同目录现有文件：" >&2
+    ls -lh "$(dirname "$SPARSE_IMG")" 2>/dev/null | tail -20 >&2 || true
+    exit 1
+fi
+SPARSE_IMG="$(readlink -f "$SPARSE_IMG")"
 MNT="/var/cache/verify_kde_mnt"
 
 # 先确认镜像真的在。产物改名而这里的默认值没跟着改时，
@@ -118,13 +134,13 @@ else
     pass "/etc/alsa/state-daemon.conf removed"
 fi
 
-echo "--- 4. Checking KDE Plasma 5.27 Wayland, SDDM, OSK & Scaling ---"
+echo "--- 4. Checking KDE Plasma 6 Wayland, SDDM, OSK & Scaling ---"
 for f in \
-    "/usr/share/wayland-sessions/plasmawayland.desktop" \
+    "/usr/share/wayland-sessions/plasma.desktop" \
     "/usr/bin/kwin_wayland" \
     "/usr/bin/plasmashell" \
     "/usr/bin/kscreen-doctor" \
-    "/usr/bin/maliit-keyboard" \
+    "/usr/bin/plasma-keyboard" \
     "/usr/bin/pkexec" \
     "/etc/sddm.conf.d/caihong-kde.conf" \
     "/home/ubuntu/.config/kwinrc" \
@@ -195,21 +211,89 @@ ranges = mod.collect_metadata_ranges(Path(sys.argv[1]))
 with open(sys.argv[2], "rb") as f:
     magic, maj, minv, fhdr_sz, chdr_sz, blk_sz, total_blks, total_chunks, _ = struct.unpack("<IHHHHIIII", f.read(28))
     cur = 0
+    bad_chunks = 0
+    first_bad = None
     for _ in range(total_chunks):
         ctype, res, cblks, csz = struct.unpack("<HHII", f.read(chdr_sz))
         if ctype in (0xCAC2, 0xCAC3):
             segs = mod.split_by_metadata(cur, cur + cblks, ranges)
-            if any(m for m, _, _ in segs):
-                raise SystemExit(1)
+            hit = next(((s, e) for m, s, e in segs if m), None)
+            if hit:
+                bad_chunks += 1
+                if first_bad is None:
+                    first_bad = hit
         f.seek(csz - chdr_sz, 1)
         cur += cblks
     if cur != total_blks:
+        print(f"遍历块数 {cur} != 头部 {total_blks}，稀疏镜像自身已损坏", file=sys.stderr)
         raise SystemExit(2)
+    if bad_chunks:
+        print(f"{bad_chunks} 个 FILL/DONT_CARE 块里仍有 ext4 元数据，首个区间 {first_bad}", file=sys.stderr)
+        raise SystemExit(1)
 PYEOF
 then
     pass "All ext4 metadata blocks in sparse image use CHUNK_RAW (zero bootloader FILL(0) risk)"
 else
     fail "Sparse image still contains ext4 metadata blocks inside FILL/DONT_CARE chunks"
+fi
+
+echo "--- 4c. Checking Charging, Touch Matrix, Auto-Brightness, Shutdown Timeouts & Flashlight Applet ---"
+
+if [ -x "$MNT/usr/local/sbin/caihong-charge" ] \
+   && [ -f "$MNT/etc/systemd/system/caihong-charge.service" ] \
+   && [ -L "$MNT/etc/systemd/system/multi-user.target.wants/caihong-charge.service" ]; then
+    pass "caihong-charge.service enabled: saved charge limits survive reboot"
+else
+    fail "caihong-charge.service not enabled: 'caihong charge limit ... --save' is lost on reboot"
+fi
+
+if [ -f "$MNT/etc/caihong-autocharge.json" ] \
+   && [ -x "$MNT/usr/local/sbin/caihong-autocharge" ] \
+   && [ ! -e "$MNT/etc/systemd/system/multi-user.target.wants/caihong-autocharge.service" ]; then
+    pass "caihong-autocharge shipped but disabled (image never caps charging by itself)"
+else
+    fail "caihong-autocharge state wrong: missing files, or unexpectedly enabled (would cap charging)"
+fi
+
+if [ -e "$MNT/etc/caihong-charge.json" ]; then
+    fail "/etc/caihong-charge.json baked into the image: first boot would apply a charge cap"
+else
+    pass "no /etc/caihong-charge.json preset (stock charging policy on first boot)"
+fi
+
+if [ -x "$MNT/usr/local/sbin/caihong-display-input" ] \
+   && [ -f "$MNT/etc/systemd/user/caihong-display-input.service" ] \
+   && [ -f "$MNT/etc/xdg/autostart/caihong-display-input.desktop" ] \
+   && [ -L "$MNT/home/ubuntu/.config/systemd/user/graphical-session.target.wants/caihong-display-input.service" ]; then
+    pass "touch/pen calibration matrix mapper installed (recomputes calibrationMatrix on mode change)"
+else
+    fail "caihong-display-input missing or incomplete: touch drifts when the output is letterboxed"
+fi
+
+if grep -q '"automaticBrightness": true' "$MNT/home/ubuntu/.config/kwinoutputconfig.json" 2>/dev/null \
+   && grep -q 'autoBrightnessCurve' "$MNT/home/ubuntu/.config/kwinoutputconfig.json" 2>/dev/null; then
+    pass "KWin auto-brightness seeded for DSI-1 (stock 11-point lux curve)"
+else
+    fail "kwinoutputconfig.json lacks autoBrightnessCurve / automaticBrightness"
+fi
+
+if [ -f "$MNT/etc/systemd/system.conf.d/10-caihong-shutdown-timeouts.conf" ] \
+   && [ -f "$MNT/etc/systemd/system/reboot.target.d/10-caihong-job-timeout.conf" ] \
+   && [ -f "$MNT/etc/systemd/system.conf.d/10-caihong-reboot-watchdog.conf" ]; then
+    pass "shutdown/reboot timeouts and watchdog ceiling applied"
+else
+    fail "caihong shutdown/reboot timeout configuration missing"
+fi
+
+if [ -d "$MNT/usr/share/plasma/plasmoids/org.ahaan.flashlight" ]; then
+    if [ -x "$MNT/usr/local/sbin/caihong-flashlight-panel" ] \
+       && [ -f "$MNT/etc/xdg/autostart/caihong-flashlight-panel.desktop" ]; then
+        pass "flashlight Plasma applet installed (auto-added to the panel on first login)"
+    else
+        fail "flashlight applet present but the first-login panel helper is missing"
+    fi
+else
+    pass "flashlight Plasma applet not applicable to this desktop (skipped)"
 fi
 
 echo "--- 5. Checking Wi-Fi, DNS, Bluetooth & Udev Rules ---"
