@@ -32,40 +32,34 @@
 
 ## 一、分区：缩容 userdata、划出 `linux`
 
-> 一加平板 Pro 的**官方 Recovery 不带 `parted`**。如果你的环境里没有 parted，就得走电脑端 **9008（EDL）** 把改好的 GPT 写回；下面这段是在**有 parted 的环境**（第三方 TWRP / 已 root 系统自带 parted）里执行的命令。
+官方 Recovery 里**没有 `parted` / `sgdisk` / `fdisk`**，只有 `make_f2fs`、`mke2fs`、`partprobe`。所以分区是在**电脑上算好 GPT，再 `adb push` 用 `dd` 写回**，不依赖设备上的任何分区工具。
 
-以总容量 256GB、给 Linux 100GB 为例（数字按第 3 步 `print` 的实际结果改）：
+本机（512GB）实测数字，给 Linux 100GB：新 `userdata` = 3,769,068 → 99,372,287（391.59 GB），新 `linux` = 99,372,288 → 123,786,234（100.00 GB）。
 
 ```sh
-adb shell
-su
+# 1) 备份原表（两处都要）
+adb exec-out 'dd if=/dev/block/sda bs=4096 count=64 2>/dev/null' > gpt_head.bin
+adb exec-out 'dd if=/dev/block/sda bs=4096 skip=123786235 count=5 2>/dev/null' > gpt_backup_orig.bin
 
-parted /dev/block/sda
+# 2) 电脑上算出新表（脚本见 00_repartition_guide.md 第 4 节，100 = 给 Linux 100GB）
+python3 gpt_edit.py gpt_head.bin 100
+
+# 3) 先备份表、后主表，写完回读校验
+adb push gpt_backup.bin gpt_primary.bin /tmp/
+adb shell 'dd if=/tmp/gpt_backup.bin  of=/dev/block/sda bs=4096 seek=123786235 conv=fsync'
+adb shell 'dd if=/tmp/gpt_primary.bin of=/dev/block/sda bs=4096 seek=1 conv=fsync'
+adb shell 'sync; partprobe /dev/block/sda'
+
+# 4) bootloader 认账
+adb reboot bootloader
+fastboot getvar partition-size:linux     # 期望 0x17486FB000
 ```
 
-进入 `(parted)` 后逐条执行：
+- 必须用 `adb exec-out` 读盘，`adb shell 'dd …' >` 会 CRLF 污染。
+- `userdata` 缩容后 f2fs 尺寸对不上，要在 recovery 里**清除数据/格式化数据分区**才能进 Android。
+- 已经分过区（`partition-size:linux` 返回 `0x17486FB000`）就跳过本节。
 
-```text
-unit GB
-print
-```
-
-记下最后一项 `userdata` 的 **编号 / Start / End**，然后：
-
-```text
-rm 31
-mkpart userdata ext4 18.5GB 156GB
-mkpart linux ext4 156GB 100%
-name 32 linux
-print
-quit
-```
-
-- `rm 31` 只改 GPT 指针，不动数据；但**改分区表前务必先备份**。
-- `18.5GB` 是原 `userdata` 的 Start，必须原样照抄，否则安卓起不来。
-- 新建的两个分区自动占用 31 / 32 号，`name 32 linux` 就是给第二个分区打上 `PARTLABEL=linux`——Ubuntu 内核靠 `root=PARTLABEL=linux` 找根分区。
-
-分完回 Android 确认能正常开机、`userdata` 容量已变小，再继续。
+完整脚本（`gpt_dump.py` / `gpt_edit.py` 全文）、自检输出与回滚命令见 [00_repartition_guide.md](00_repartition_guide.md)。
 
 ---
 
@@ -139,9 +133,9 @@ adb pull /sdcard/stock_vbmeta_b.img deploy/
 
 ## 预设 Ubuntu 系统信息
 
-* **默认普通用户**：`ubuntu`（密码：`ubuntu`，免密 `sudo` 权限）
-* **系统管理员用户**：`root`（密码：`root`）
+* **默认普通用户**：`ubuntu`（默认密码 `ubuntu`，免密 `sudo` 权限；CI 可在 workflow_dispatch 里填 `user_password` 覆盖）
+* **系统管理员用户**：`root`（默认密码 `root`，可用 `root_password` 覆盖）
 * **主机名**：`OnePlus-Pad-Pro`
 * **桌面环境**：KDE Plasma Wayland，默认 200% HiDPI 缩放（24.04 → Plasma 5.27；26.04 → Plasma 6）
-* **输入法**：fcitx5（拼音）+ 触摸虚拟键盘，插拔磁吸键盘时自动切换
+* **输入法**：fcitx5（拼音）；触摸虚拟键盘属于附加项，就算拉不起来也不影响拼音输入
 * **调试通道**：开机自动开启 SSH（`22` 端口）与 USB ADB（`caihong-adbd`，可预置 PC 公钥实现免确认 `adb shell`）
