@@ -51,7 +51,7 @@ on:
         required: false
         default: ''
       release_tag:
-        description: '要创建/更新的 Release tag（publish=true 时生效）；必须含 -2404 或 -2604，留空自动生成'
+        description: '要创建/更新的 Release tag（publish=true 时生效）；必须含 -2404 或 -2604，留空自动生成（自动带时间戳）'
         type: string
         required: false
         default: ''
@@ -531,12 +531,23 @@ jobs:
           INPUT_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then TAG="$GITHUB_REF_NAME"; else TAG="${INPUT_TAG:-}"; fi
-          [ -n "$TAG" ] || TAG="v0.2.0-$VER_SLUG"
-          # 防呆：24.04 和 26.04 共用一个仓库，tag 不带版本后缀会互相覆盖 release
+          STAMP="$(date -u +%Y%m%d-%H%M%S)"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            # 手打 tag 触发：完全尊重人的命名，不自动追加时间戳
+            TAG="$GITHUB_REF_NAME"
+          else
+            BASE="${INPUT_TAG:-v0.2.0-$VER_SLUG}"
+            # 手填的 tag 若已自带 <8位日期>-<6位时间> 就原样用，否则补一个；
+            # 不补时间戳的话同日重跑会命中同名 release，--clobber 直接把上一份产物覆盖掉
+            case "$BASE" in
+              *-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]) TAG="$BASE" ;;
+              *) TAG="$BASE-$STAMP" ;;
+            esac
+          fi
+          # 防呆：24.04 和 26.04 共用一个仓库，tag 不带版本号会互相覆盖 release
           case "$TAG" in
-            *"-$VER_SLUG") : ;;
-            *) echo "::error::tag '$TAG' 必须以 -$VER_SLUG 结尾（版本 $UBUNTU_VER），避免与另一版本互相覆盖"; exit 1 ;;
+            *"$VER_SLUG"*) : ;;
+            *) echo "::error::tag '$TAG' 必须包含 $VER_SLUG（版本 $UBUNTU_VER），避免与另一版本互相覆盖"; exit 1 ;;
           esac
           echo "发布 tag：$TAG（$UBUNTU_VER）"
           shopt -s nullglob
@@ -545,7 +556,7 @@ jobs:
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
             gh release create "$TAG" "${ASSETS[@]}" \
-              --title "$RELEASE_TITLE $TAG ($(date -u +%Y-%m-%d))" \
+              --title "$RELEASE_TITLE $TAG" \
               --notes-file deploy/rootfs/RELEASE_NOTES.md
           fi
 
