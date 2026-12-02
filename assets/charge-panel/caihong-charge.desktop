@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=充电与旁路供电
+Name[zh_CN]=充电与旁路供电
+Comment=旁路供电开关 / 快充 / 充电上限
+Exec=/usr/local/bin/caihong-charge-panel
+Icon=battery-charging
+Terminal=false
+Categories=System;Settings;HardwareSettings;
+Keywords=battery;charge;bypass;充电;旁路;

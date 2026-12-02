@@ -1,0 +1,8 @@
+// 允许本地活动会话用户免密操作充电模式（面板通过 pkexec 调后端）
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        action.lookup("program") == "/usr/local/bin/caihong-charge-mode" &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

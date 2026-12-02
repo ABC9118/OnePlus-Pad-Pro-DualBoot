@@ -1,0 +1,22 @@
+#!/bin/sh
+# Caihong 扬声器路由。
+#
+# 内核 ASoC 卡片已注册(snd-sc8280xp), ADSP 也起来了, 但 /usr/share/alsa/ucm2
+# 里 Caihong 的 HiFi.conf 只有壳: SM8650-MTP.conf 只 Include 了它, 而里面缺
+# device 段, alsaucm -c hw:0 set _enadev Speaker 直接报 No such file or directory。
+# 于是拿不到默认路由, 播放报 -EINVAL ("no backend DAIs enabled")。
+#
+# 这里直接把 ASoC 的 DAPM 混音通路打开, 不依赖 UCM。
+set -u
+
+CARD="${1:-0}"
+
+set_ctl() {
+    if ! amixer -c "$CARD" sset "$1" "$2" >/dev/null 2>&1; then
+        echo "caihong-audio-route: 警告: 设置失败: $1 -> $2" >&2
+    fi
+}
+
+set_ctl 'WSA_CODEC_DMA_RX_0 Audio Mixer MultiMedia1' on
+set_ctl 'stream0.vol_ctrl0 MultiMedia1 Playback Volu' 80%
+set_ctl 'Amp0 PCM' on
