@@ -1,0 +1,374 @@
+#!/bin/bash
+# caihong_extras_install.sh <ROOTFS>
+#
+# 把「笔杆键 / 背光默认值 / 电源策略 / RTC」这些 rootfs 内小件一次性铺好。
+# 与 fast_pack_and_verify.sh 的 5.x 段同一套写法：只往 "$ROOTFS" 里写文件，
+# 不做 chroot、不联网，所以可以在打包前任何时刻重复执行（幂等）。
+#
+#  1d 手写笔笔杆键(F20) -> 笔尖位置右键
+#  1e 首次开机背光 15%
+#  1f powerdevil 默认策略：空闲 2 分钟降亮、5 分钟息屏、自动亮度关
+#  1g RTC 时间回写（板子 RTC 常年停在 1970，靠这条 oneshot 补上）
+set -euo pipefail
+
+ROOTFS="${1:?用法: $0 <ROOTFS>}"
+[ -d "$ROOTFS/etc" ] || { echo "[FATAL] $ROOTFS 不像 rootfs" >&2; exit 1; }
+
+# ---------------------------------------------------------------- 1d 笔杆键
+mkdir -p "$ROOTFS/usr/local/bin" "$ROOTFS/etc/systemd/system"
+
+# 1d) caihong-pen-button: 笔杆键(蓝牙 HID 上报 KEY_F20) -> 在笔尖位置右键
+#     这块面板悬停时 input 子系统的 ABS 状态不更新, 只有落笔才更新, 但驱动在
+#     pen_stats 里保留了实时 raw_x/raw_y(悬停也在变), 且与 ABS_X/ABS_Y 是 1:1.
+#     脚本合成一个绝对坐标虚拟数位笔, 把实时笔尖坐标 + BTN_STYLUS 发出去,
+#     KWin 的 331->BTN_RIGHT 重映射就在笔尖处点右键, 不依赖光标位置.
+cat << 'PYEOF' > "$ROOTFS/usr/local/bin/caihong-pen-rightclick.py"
+#!/usr/bin/env python3
+"""Caihong: 笔杆按键(F20) -> 在笔尖位置右键.
+
+原理:
+  1. OnePlus Pencil 的笔杆键走蓝牙 HID, 上报 KEY_F20, 不经过 NT36532E 数位板,
+     所以 KDE 自带的 [ButtonRebinds][TabletTool] 331->BTN_RIGHT 永远不触发.
+  2. 这块面板悬停时 input 子系统的 ABS 状态不更新, 只有落笔才更新,
+     但驱动在 /sys/bus/spi/devices/spi0.0/pen_stats 里保留了实时 raw_x/raw_y
+     (悬停也在变), 且 raw 与 ABS_X/ABS_Y 是 1:1 关系(驱动不做缩放).
+  3. 本脚本合成一个"虚拟数位笔"(绝对坐标 + BTN_TOOL_PEN + BTN_STYLUS),
+     按下 F20 时把 sysfs 里的实时笔尖坐标和 BTN_STYLUS 一起发出去,
+     KWin 的 331->BTN_RIGHT 重映射就会在笔尖处点右键, 不依赖光标位置.
+
+用法:
+  sudo python3 caihong-pen-rightclick.py [-v]
+"""
+
+import fcntl
+import os
+import re
+import select
+import struct
+import sys
+import time
+
+# ---------- ioctl 常量 ----------
+def _IOC(d, t, nr, size):
+    return (d << 30) | (size << 16) | (ord(t) << 8) | nr
+
+def _IOW(t, nr, size):
+    return _IOC(1, t, nr, size)
+
+def _IOR(t, nr, size):
+    return _IOC(2, t, nr, size)
+
+UI_SET_EVBIT   = _IOW("U", 100, 4)
+UI_SET_KEYBIT  = _IOW("U", 101, 4)
+UI_SET_ABSBIT  = _IOW("U", 103, 4)
+UI_SET_PROPBIT = _IOW("U", 110, 4)
+UI_DEV_CREATE  = _IOC(0, "U", 1, 0)
+EVIOCGNAME     = lambda n=256: _IOR("E", 0x06, n)
+
+def EVIOCGABS(abs_code):
+    return _IOR("E", 0x40 + abs_code, 24)
+
+# ---------- event codes ----------
+EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+SYN_REPORT = 0
+
+ABS_X, ABS_Y, ABS_PRESSURE = 0, 1, 24
+BTN_TOOL_PEN, BTN_TOUCH, BTN_STYLUS = 320, 330, 331
+INPUT_PROP_DIRECT = 1
+KEY_F20 = 191
+
+PEN_NAME_HINT = "NT36532E"
+BTN_NAME_HINT = "OnePlus Pencil"
+VIRTUAL_NAME = "Caihong Pen Tip RightClick"
+PEN_STATS_CANDIDATES = [
+    "/sys/bus/spi/devices/spi0.0/pen_stats",
+    "/sys/devices/platform/soc@0/a80000.spi/spi_master/spi0/spi0.0/pen_stats",
+]
+MIN_INTERVAL = 0.35          # 一次按下会连发多次, 350ms 内只认一次
+
+VERBOSE = "-v" in sys.argv
+
+
+def log(*a):
+    if VERBOSE:
+        print(*a, flush=True)
+
+
+def ev_name(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        buf = fcntl.ioctl(fd, EVIOCGNAME(256), b"\0" * 256)
+        return buf.split(b"\0", 1)[0].decode("utf-8", "replace")
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def ev_abs_range(path, code):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        info = fcntl.ioctl(fd, EVIOCGABS(code), b"\0" * 24)
+        _val, _min, _max, _fuzz, _flat, _res = struct.unpack("iiiiii", info)
+        return _min, _max
+    finally:
+        os.close(fd)
+
+
+def find_devices():
+    pen = btn = None
+    for name in sorted(os.listdir("/dev/input")):
+        if not name.startswith("event"):
+            continue
+        path = "/dev/input/" + name
+        nm = ev_name(path) or ""
+        if PEN_NAME_HINT in nm and pen is None:
+            pen = path
+        elif nm == BTN_NAME_HINT and btn is None:
+            btn = path
+    return pen, btn
+
+
+def find_pen_stats():
+    for p in PEN_STATS_CANDIDATES:
+        if os.path.exists(p):
+            return p
+    return None
+
+
+RE_INRANGE = re.compile(r"in_range=(\d+)")
+RE_RAWX = re.compile(r"raw_x=(\d+)")
+RE_RAWY = re.compile(r"raw_y=(\d+)")
+
+
+def read_tip(stats_path, fallback):
+    """从 sysfs 读实时笔尖坐标; 失败则用 fallback."""
+    if stats_path:
+        try:
+            with open(stats_path, "r") as f:
+                txt = f.read()
+            mx = RE_RAWX.search(txt)
+            my = RE_RAWY.search(txt)
+            mi = RE_INRANGE.search(txt)
+            if mx and my:
+                x, y = int(mx.group(1)), int(my.group(1))
+                in_range = bool(int(mi.group(1))) if mi else False
+                return x, y, in_range
+            log("pen_stats 解析失败:", txt.strip()[:80])
+        except OSError as e:
+            log("读 pen_stats 失败:", e)
+    return fallback[0], fallback[1], False
+
+
+class TabletEmitter:
+    """合成一个绝对坐标数位笔, 只用来发笔尖坐标 + BTN_STYLUS."""
+
+    def __init__(self, xmin, xmax, ymin, ymax):
+        self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        for code in (EV_SYN, EV_KEY, EV_ABS):
+            fcntl.ioctl(self.fd, UI_SET_EVBIT, code)
+        for code in (BTN_TOOL_PEN, BTN_TOUCH, BTN_STYLUS):
+            fcntl.ioctl(self.fd, UI_SET_KEYBIT, code)
+        for code in (ABS_X, ABS_Y, ABS_PRESSURE):
+            fcntl.ioctl(self.fd, UI_SET_ABSBIT, code)
+        try:
+            fcntl.ioctl(self.fd, UI_SET_PROPBIT, INPUT_PROP_DIRECT)
+        except OSError:
+            pass
+
+        dev = bytearray(1116)
+        dev[0:len(VIRTUAL_NAME)] = VIRTUAL_NAME.encode()
+        struct.pack_into("HHHH", dev, 80, 3, 0x1234, 0x5678, 1)  # BUS_USB
+        struct.pack_into("I", dev, 88, 0)                        # ff_effects_max
+        for code, lo, hi in ((ABS_X, xmin, xmax),
+                             (ABS_Y, ymin, ymax),
+                             (ABS_PRESSURE, 0, 16383)):
+            struct.pack_into("i", dev, 92 + 4 * code, hi)         # absmax
+            struct.pack_into("i", dev, 92 + 256 + 4 * code, lo)   # absmin
+        os.write(self.fd, bytes(dev))
+        fcntl.ioctl(self.fd, UI_DEV_CREATE)
+        time.sleep(0.3)
+        log("虚拟数位笔已创建:", VIRTUAL_NAME)
+
+    def _emit(self, etype, code, value):
+        t = time.time()
+        os.write(self.fd, struct.pack("llHHi", int(t), int((t % 1) * 1e6),
+                                      etype, code, value))
+
+    def _syn(self):
+        self._emit(EV_SYN, SYN_REPORT, 0)
+
+    def right_click(self, x, y):
+        self._emit(EV_KEY, BTN_TOOL_PEN, 1)
+        self._emit(EV_ABS, ABS_X, x)
+        self._emit(EV_ABS, ABS_Y, y)
+        self._emit(EV_ABS, ABS_PRESSURE, 0)
+        self._syn()
+        self._emit(EV_KEY, BTN_STYLUS, 1)
+        self._syn()
+        time.sleep(0.02)
+        self._emit(EV_KEY, BTN_STYLUS, 0)
+        self._syn()
+        self._emit(EV_KEY, BTN_TOOL_PEN, 0)
+        self._syn()
+        log(f"→ 笔尖处右键 @({x},{y})")
+
+
+def main():
+    pen, btn = find_devices()
+    if not pen:
+        sys.exit(f"找不到笔尖设备 ({PEN_NAME_HINT})")
+    if not btn:
+        sys.exit(f"找不到笔杆键设备 ({BTN_NAME_HINT})")
+
+    stats = find_pen_stats()
+    if not stats:
+        print("警告: 没找到 pen_stats, 只能退化为上次落笔坐标", flush=True)
+
+    xmin, xmax = ev_abs_range(pen, ABS_X)
+    ymin, ymax = ev_abs_range(pen, ABS_Y)
+    if xmax <= xmin:
+        xmin, xmax = 0, 29999
+    if ymax <= ymin:
+        ymin, ymax = 0, 21199
+
+    print(f"笔尖 {pen} 范围 X[{xmin},{xmax}] Y[{ymin},{ymax}]", flush=True)
+    print(f"笔杆键 {btn} (KEY_F20)", flush=True)
+    print(f"坐标源 {stats or '无(退化模式)'}", flush=True)
+
+    pen_fd = os.open(pen, os.O_RDONLY | os.O_NONBLOCK)
+    btn_fd = os.open(btn, os.O_RDONLY | os.O_NONBLOCK)
+
+    tablet = TabletEmitter(xmin, xmax, ymin, ymax)
+
+    pos = [xmin, ymin]
+    last_fire = 0.0
+    print("开始监听, 笔尖任意位置按笔杆键试试", flush=True)
+
+    while True:
+        r, _, _ = select.select([pen_fd, btn_fd], [], [], 1.0)
+        for fd in r:
+            try:
+                data = os.read(fd, 24 * 128)
+            except BlockingIOError:
+                continue
+            for off in range(0, len(data) - 23, 24):
+                _s, _u, etype, code, value = struct.unpack("llHHi", data[off:off + 24])
+                if fd == pen_fd and etype == EV_ABS:
+                    if code == ABS_X:
+                        pos[0] = value
+                    elif code == ABS_Y:
+                        pos[1] = value
+                elif fd == btn_fd and etype == EV_KEY and code == KEY_F20 and value == 1:
+                    now = time.time()
+                    if now - last_fire < MIN_INTERVAL:
+                        continue
+                    last_fire = now
+                    x, y, in_range = read_tip(stats or "", pos)
+                    log(f"   读到的笔尖: ({x},{y}) in_range={int(in_range)}")
+                    tablet.right_click(x, y)
+
+
+if __name__ == "__main__":
+    main()
+PYEOF
+chmod 0755 "$ROOTFS/usr/local/bin/caihong-pen-rightclick.py"
+
+cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-pen-button.service"
+[Unit]
+Description=Caihong pen barrel button -> right click at pen tip
+After=multi-user.target bluetooth.service
+ConditionPathExists=/sys/bus/spi/devices/spi0.0/pen_stats
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/caihong-pen-rightclick.py
+Restart=always
+RestartSec=3
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+chmod 0644 "$ROOTFS/etc/systemd/system/caihong-pen-button.service"
+
+# ------------------------------------------------------- 1e 背光默认 15%
+cat << 'EOF' > "$ROOTFS/usr/local/bin/caihong-backlight-default"
+#!/bin/sh
+# 只在首次开机把背光压到 15%; 之后用户自己调的值不再被覆盖
+B=/sys/class/backlight/ktz8866-backlight
+MARK=/var/lib/caihong/.backlight-default-applied
+[ -d "$B" ] || exit 0
+mkdir -p "$(dirname "$MARK")"
+[ -f "$MARK" ] && exit 0
+max=$(cat "$B/max_brightness" 2>/dev/null) || exit 0
+[ -n "$max" ] && [ "$max" -gt 0 ] || exit 0
+echo $(( max * 15 / 100 )) > "$B/brightness" 2>/dev/null || exit 1
+touch "$MARK"
+EOF
+chmod 0755 "$ROOTFS/usr/local/bin/caihong-backlight-default"
+
+cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-backlight-default.service"
+[Unit]
+Description=Apply default 15% backlight on first boot
+After=systemd-backlight@backlight:ktz8866-backlight.service
+ConditionPathExists=/sys/class/backlight/ktz8866-backlight
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/caihong-backlight-default
+
+[Install]
+WantedBy=multi-user.target
+EOF
+chmod 0644 "$ROOTFS/etc/systemd/system/caihong-backlight-default.service"
+
+# ------------------------------------------------- 1f powerdevil 默认策略
+mkdir -p "$ROOTFS/etc/xdg"
+cat << 'EOF' > "$ROOTFS/etc/xdg/powerdevilrc"
+[AC][Display]
+DimDisplayWhenIdle=true
+DimDisplayIdleTimeoutSec=120
+TurnOffDisplayWhenIdle=true
+TurnOffDisplayIdleTimeoutSec=300
+BrightnessAutoAdjust=false
+
+[Battery][Display]
+DimDisplayWhenIdle=true
+DimDisplayIdleTimeoutSec=120
+TurnOffDisplayWhenIdle=true
+TurnOffDisplayIdleTimeoutSec=300
+BrightnessAutoAdjust=false
+EOF
+chmod 0644 "$ROOTFS/etc/xdg/powerdevilrc"
+
+# ------------------------------------------------------------ 1g RTC 回写
+cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-rtc-sync.service"
+[Unit]
+Description=Write system clock to RTC once time is synced
+After=time-sync.target
+Wants=time-sync.target
+ConditionPathExists=/dev/rtc0
+
+[Service]
+Type=oneshot
+# 网络校时可能比本服务稍晚几秒落地，等一会儿再写，避免把 1970 写进 RTC
+ExecStartPre=/bin/sleep 15
+ExecStart=/usr/sbin/hwclock --systohc
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+chmod 0644 "$ROOTFS/etc/systemd/system/caihong-rtc-sync.service"
+
+mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
+for u in caihong-pen-button.service caihong-backlight-default.service caihong-rtc-sync.service; do
+    ln -sf "/etc/systemd/system/$u" "$ROOTFS/etc/systemd/system/multi-user.target.wants/$u"
+done
+
+echo "[extras] 笔杆键 / 背光默认 / powerdevilrc / RTC 已铺入 $ROOTFS"
