@@ -319,7 +319,7 @@ fi
 if grep -q "SYSTEMD_READY" "$MNT/etc/udev/rules.d/80-caihong-android-udisks.rules"; then
     fail "80-caihong-android-udisks.rules contains SYSTEMD_READY=0 (breaks NVRAM MAC reading)"
 else
-    pass "80-caihong-android-udisks.rules hides partitions cleanly via UDISK_IGNORE=1 only"
+    pass "80-caihong-android-udisks.rules hides partitions cleanly via UDISKS_IGNORE=1 only"
 fi
 
 if grep -q "powerButtonAction=64" "$MNT/home/ubuntu/.config/powermanagementprofilesrc" \
