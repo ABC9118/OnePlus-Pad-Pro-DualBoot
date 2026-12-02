@@ -102,6 +102,8 @@ QLabel#state {
     background: palette(alternate-base);
 }
 QLabel#hint { color: palette(mid); font-size: 14px; }
+QLabel#warnhint { color: #ffb74d; font-size: 15px; }
+QLabel#amp { font-size: 19px; font-weight: 600; }
 QLabel#notice {
     font-size: 15px;
     border-radius: 10px;
@@ -167,9 +169,10 @@ class Panel(QWidget):
         super().__init__()
         self.setWindowTitle("充电与旁路供电")
         self.setWindowIcon(QIcon.fromTheme("battery-charging"))
-        self.resize(640, 780)
+        self.resize(640, 980)
         self.setStyleSheet(QSS)
         self._suppress = False
+        self._amp_dirty = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 18)
@@ -198,11 +201,11 @@ class Panel(QWidget):
         self.fast.clicked.connect(self.on_fast)
         g1.addWidget(self.fast, 0, 1)
 
-        hint = QLabel("旁路：直接由适配器供电、不给电池充电，发热明显下降。\n"
-                      "快充：自动关闭旁路，随后需要拔插一次数据线触发 VOOC/PPS 握手。")
-        hint.setObjectName("hint")
-        hint.setWordWrap(True)
-        g1.addWidget(hint, 1, 0, 1, 2)
+        self.hint = QLabel("旁路：直接由适配器供电、不给电池充电，发热明显下降。\n"
+                           "快充：自动关闭旁路，随后需要拔插一次数据线触发 VOOC/PPS 握手。")
+        self.hint.setObjectName("hint")
+        self.hint.setWordWrap(True)
+        g1.addWidget(self.hint, 1, 0, 1, 2)
         root.addWidget(box1)
 
         # ---------- 提示条（快充后出现） ----------
@@ -248,6 +251,49 @@ class Panel(QWidget):
         row.addStretch(1)
         l2.addLayout(row)
         root.addWidget(box2)
+
+        # ---------- 输入限流 ----------
+        box4 = QGroupBox("输入限流")
+        l4 = QVBoxLayout(box4)
+        l4.setSpacing(6)
+
+        self.amp_label = QLabel("适配器输入 2000 mA")
+        self.amp_label.setObjectName("amp")
+        self.amp_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        l4.addWidget(self.amp_label)
+
+        self.amp = QSlider(Qt.Orientation.Horizontal)
+        self.amp.setRange(500, 3000)
+        self.amp.setSingleStep(100)
+        self.amp.setPageStep(100)
+        self.amp.setMinimumHeight(56)
+        self.amp.valueChanged.connect(self._on_amp_moved)
+        l4.addWidget(self.amp)
+
+        ticks4 = QHBoxLayout()
+        for text in ("500", "1000", "1500", "2000", "2500", "3000"):
+            t = QLabel(text)
+            t.setObjectName("hint")
+            t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ticks4.addWidget(t)
+        l4.addLayout(ticks4)
+
+        row4 = QHBoxLayout()
+        row4.addStretch(1)
+        self.amp_btn = QPushButton("应用限流")
+        self.amp_btn.setObjectName("apply")
+        self.amp_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.amp_btn.clicked.connect(self.on_amp)
+        row4.addWidget(self.amp_btn)
+        row4.addStretch(1)
+        l4.addLayout(row4)
+
+        amp_hint = QLabel("限制 USB 口进机电流（单位 mA）。VOOC/PPS 会话由固件自管，"
+                          "限流只在 5V 常规 / PD 充电下生效。")
+        amp_hint.setObjectName("hint")
+        amp_hint.setWordWrap(True)
+        l4.addWidget(amp_hint)
+        root.addWidget(box4)
 
         # ---------- 状态 ----------
         box3 = QGroupBox("当前状态")
@@ -397,6 +443,34 @@ class Panel(QWidget):
             self.limit_label.setText(f"充到 {end}% 停止")
             self.limit.blockSignals(False)
 
+        # 旁路开启时明确告知"不支持快充"（驱动会取消 VOOC/PPS 会话）
+        if bypass_on:
+            self.hint.setStyleSheet("color:#ffb74d;font-size:15px;")
+            self.hint.setText(
+                "⚠ 旁路供电中：驱动会主动取消 VOOC/PPS 会话，因此当前不支持快充。\n"
+                "要快充请点右侧「关旁路并快充」，它会先关旁路、再提示你拔插数据线。")
+            self.fast.setText("关旁路并快充")
+            self.amp.setEnabled(False)
+            self.amp_btn.setEnabled(False)
+        else:
+            self.hint.setStyleSheet("font-size:14px;")
+            self.hint.setText(
+                "旁路：直接由适配器供电、不给电池充电，发热明显下降。\n"
+                "快充：自动关闭旁路，随后需要拔插一次数据线触发 VOOC/PPS 握手。")
+            self.fast.setText("快充")
+            self.amp.setEnabled(True)
+            self.amp_btn.setEnabled(True)
+
+        amp = num(f"{USB}/input_current_limit")
+        if amp:
+            if not self._amp_dirty:
+                self.amp_label.setText(f"当前输入上限 {amp / 1e3:.0f} mA")
+                self.amp.blockSignals(True)
+                self.amp.setValue(max(500, min(3000, round(amp / 1e3 / 100) * 100)))
+                self.amp.blockSignals(False)
+        elif not self._amp_dirty:
+            self.amp_label.setText("固件未报告输入上限")
+
         diag = read(DIAG)
         fg = kv(read(FASTCHG))
         brief = (f"固件：inhibited={fg.get('inhibited', '?')} "
@@ -459,6 +533,19 @@ class Panel(QWidget):
         self._idle(self.apply_btn, "应用上限")
         if rc != 0:
             self.warn(out)
+        self.refresh()
+
+    def _on_amp_moved(self, v: int) -> None:
+        self._amp_dirty = True
+        self.amp_label.setText(f"设为 {v} mA")
+
+    def on_amp(self) -> None:
+        self._busy(self.amp_btn, "写入中…")
+        rc, out = run_root("input", str(self.amp.value()))
+        self._idle(self.amp_btn, "应用限流")
+        if rc != 0:
+            self.warn(out)
+        self._amp_dirty = False
         self.refresh()
 
     def warn(self, msg: str) -> None:

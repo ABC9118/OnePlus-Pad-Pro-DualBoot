@@ -5,6 +5,7 @@
 #   caihong-charge-mode bypass on|off
 #   caihong-charge-mode fast          # 关旁路, 为 VOOC/PPS 握手让路
 #   caihong-charge-mode limit <0-100>
+#   caihong-charge-mode input <mA>     # USB 输入限流 (input_current_limit)
 #
 # 说明: charge_behaviour 是延迟下发的(驱动内部 5s 轮询), 写完立刻读还会是旧值,
 # 所以这里写完固定等 6 秒再回报状态。
@@ -109,7 +110,25 @@ case "$cmd" in
         echo "充电上限已设为 ${p}%"
         show_status
         ;;
+    input)
+        # USB 输入限流走 BATTMGR_USB_PROPERTY_SET / USB_INPUT_CURR_LIMIT，
+        # 单位 µA。该内核只放开了这一个 USB 属性可写，且要求固件已建立
+        # pps_read_buffer；不满足时 write 会 EIO/EPERM，这里如实报出来。
+        v="${2:-}"
+        case "$v" in
+            ''|*[!0-9]*) die "用法: caihong-charge-mode input <mA>（500-3000）" ;;
+        esac
+        [ "$v" -ge 500 ] && [ "$v" -le 3000 ] || die "范围 500-3000 mA"
+        [ -w "$U/input_current_limit" ] || die "该内核不允许设置输入限流"
+        echo $(( v * 1000 )) > "$U/input_current_limit" 2>/dev/null \
+            || die "写入被固件拒绝（旁路/VOOC 会话中通常不接受限流）"
+        now=$(read_file "$U/input_current_limit")
+        [ "$now" = "$(( v * 1000 ))" ] \
+            || die "固件未采纳：申请 ${v} mA，实际 ${now:-?} µA"
+        echo "输入限流已设为 ${v} mA"
+        show_status
+        ;;
     *)
-        die "用法: $0 {status|bypass on|off|fast|limit <0-100>}"
+        die "用法: $0 {status|bypass on|off|fast|limit <0-100>|input <mA>}"
         ;;
 esac
