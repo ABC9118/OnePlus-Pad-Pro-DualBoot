@@ -34,13 +34,25 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # 不要用 android-actions/setup-android@v3：它内部会执行 `sdkmanager tools`，
+      # 而新版 cmdline-tools 里已经没有 `tools` 这个包，直接 exit 1
+      # （run 46809036854 就是这么挂的：Warning: Failed to find package 'tools'）。
+      # runner 镜像自带 Android SDK，直接用它自己的 sdkmanager 就行。
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK packages
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$SDK" || { echo "::error::找不到 Android SDK 目录：$SDK"; exit 1; }
+          SDKM="$(find "$SDK/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort | tail -1)"
+          test -n "$SDKM" || { echo "::error::$SDK/cmdline-tools 下没有 sdkmanager"; exit 1; }
+          echo "SDK=$SDK"
+          echo "sdkmanager=$SDKM"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKM")" >> "$GITHUB_PATH"
+          yes | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null 2>&1 || true
+          "$SDKM" --sdk_root="$SDK" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          ls -1 "$SDK/platforms" "$SDK/build-tools"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
