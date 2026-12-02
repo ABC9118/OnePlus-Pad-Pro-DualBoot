@@ -271,6 +271,11 @@ if [ ! -x "$ROOTFS/usr/bin/falkon" ]; then
     echo "chroot DNS: $(tr '\n' ' ' < "$ROOTFS/etc/resolv.conf")"
     chroot "$ROOTFS" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends falkon' \
         || echo "[WARN] falkon 安装失败（构建不因此中止）"
+    # U 盘：NTFS 走 ntfs-3g（内核没开 ntfs3），FAT32 由 dosfstools 覆盖，
+    # exFAT 需要内核 CONFIG_EXFAT_FS（当前 caihong_defconfig 没开，装 exfatprogs 备用）。
+    # python3-pyqt6 是充电面板的运行时依赖。
+    chroot "$ROOTFS" bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ntfs-3g exfatprogs mtools python3-pyqt6' \
+        || echo "[WARN] 存储/面板依赖安装失败（构建不因此中止）"
     chroot "$ROOTFS" apt-get clean >/dev/null 2>&1 || true
     rm -rf "$ROOTFS/var/lib/apt/lists/"* 2>/dev/null || true
     rm -f "$ROOTFS/etc/resolv.conf"
@@ -282,6 +287,45 @@ if [ ! -x "$ROOTFS/usr/bin/falkon" ]; then
         echo "浏览器：已预装 falkon"
     fi
 fi
+
+# 5.7 音频路由 / 充电面板 / fcitx5 字号（rootfs 内补齐，不改上游包）
+echo "[1/5] Installing audio routing, charge panel and fcitx5 defaults..."
+install -m 0755 "$WORKSPACE/assets/audio/caihong-audio-route" "$ROOTFS/usr/local/bin/caihong-audio-route"
+cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-audio-route.service"
+[Unit]
+Description=Caihong speaker routing (UCM profile has no device section)
+After=sound.target alsa-restore.service
+Wants=alsa-restore.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/bin/sleep 2
+ExecStart=/usr/local/bin/caihong-audio-route
+
+[Install]
+WantedBy=multi-user.target
+EOF
+chmod 644 "$ROOTFS/etc/systemd/system/caihong-audio-route.service"
+mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
+ln -sf /etc/systemd/system/caihong-audio-route.service \
+    "$ROOTFS/etc/systemd/system/multi-user.target.wants/caihong-audio-route.service"
+
+install -m 0755 "$WORKSPACE/assets/charge-panel/caihong-charge-mode" "$ROOTFS/usr/local/bin/caihong-charge-mode"
+install -m 0755 "$WORKSPACE/assets/charge-panel/caihong-charge-panel" "$ROOTFS/usr/local/bin/caihong-charge-panel"
+install -d -m 0755 "$ROOTFS/usr/share/polkit-1/rules.d"
+install -m 0644 "$WORKSPACE/assets/charge-panel/50-caihong-charge.rules" \
+    "$ROOTFS/usr/share/polkit-1/rules.d/50-caihong-charge.rules"
+install -m 0644 "$WORKSPACE/assets/charge-panel/caihong-charge.desktop" \
+    "$ROOTFS/usr/share/applications/caihong-charge.desktop"
+install -d -m 0755 "$ROOTFS/home/ubuntu/Desktop"
+install -m 0755 "$ROOTFS/usr/share/applications/caihong-charge.desktop" \
+    "$ROOTFS/home/ubuntu/Desktop/caihong-charge.desktop"
+chroot "$ROOTFS" chown ubuntu:ubuntu /home/ubuntu/Desktop/caihong-charge.desktop 2>/dev/null || true
+
+install -d -m 0755 "$ROOTFS/etc/xdg/fcitx5/conf"
+install -m 0644 "$WORKSPACE/assets/fcitx5/classicui.conf" \
+    "$ROOTFS/etc/xdg/fcitx5/conf/classicui.conf"
 
 cat << 'EOF' > "$ROOTFS/etc/ld.so.conf.d/caihong.conf"
 /usr/local/lib
