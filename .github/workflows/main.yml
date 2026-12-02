@@ -112,7 +112,16 @@ jobs:
       - name: Install build dependencies
         run: |
           set -euo pipefail
-          sudo apt-get update
+          # ports.ubuntu.com 的 *-security 索引常在同步中（Release 里写的大小和实际下的
+          # 不一致），一次 update 失败整个 job 就没了。退避重试，失败时先清索引再重来。
+          ok=0
+          for i in 1 2 3 4 5; do
+            if sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update; then ok=1; break; fi
+            echo "::warning::apt-get update 第 $i 次失败，清索引后重试"
+            sudo rm -rf /var/lib/apt/lists/*
+            sleep $((i * 15))
+          done
+          if [ "$ok" != 1 ]; then echo "apt-get update 连续失败，放弃"; exit 1; fi
           sudo apt-get install -y bc bison build-essential cpio flex git kmod \
             libelf-dev libssl-dev python3 rsync zstd android-sdk-libsparse-utils
 
@@ -272,7 +281,16 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          sudo apt-get update
+          # ports.ubuntu.com 的 *-security 索引常在同步中（Release 里写的大小和实际下的
+          # 不一致），一次 update 失败整个 job 就没了。退避重试，失败时先清索引再重来。
+          ok=0
+          for i in 1 2 3 4 5; do
+            if sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update; then ok=1; break; fi
+            echo "::warning::apt-get update 第 $i 次失败，清索引后重试"
+            sudo rm -rf /var/lib/apt/lists/*
+            sleep $((i * 15))
+          done
+          if [ "$ok" != 1 ]; then echo "apt-get update 连续失败，放弃"; exit 1; fi
           sudo apt-get install -y debootstrap rsync zstd xz-utils e2fsprogs \
             dosfstools parted android-sdk-libsparse-utils python3 curl wget \
             kmod file util-linux
