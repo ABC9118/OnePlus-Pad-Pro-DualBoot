@@ -111,8 +111,10 @@ RULES_BUILD = [
      "kscreen libkscreen-bin libqt6sensors6", 1),
     ("mesa-vulkan-drivers mesa-va-drivers libgl1-mesa-dri",
      "mesa-vulkan-drivers mesa-libgallium libgl1-mesa-dri", 1),
+    # 26.04 universe 里 maliit-keyboard 仍然在，且 plasma-keyboard 全项目没有
+    # Shift 键（平板打不出大写与符号），所以这里保留 maliit，只换 virtualkeyboard 的包名。
     ("maliit-keyboard qtvirtualkeyboard-plugin qtwayland5 layer-shell-qt",
-     "plasma-keyboard qt6-virtualkeyboard-plugin qtwayland5 layer-shell-qt", 1),
+     "maliit-keyboard qt6-virtualkeyboard-plugin qtwayland5 layer-shell-qt", 1),
     ("qttranslations5-l10n \\", "qttranslations5-l10n qt6-translations-l10n \\", 1),
     ("fcitx5-frontend-qt5 fcitx5-frontend-qt6 fcitx5-frontend-gtk3 \\",
      "fcitx5-frontend-qt5 fcitx5-frontend-qt6 fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 \\", 1),
@@ -120,7 +122,6 @@ RULES_BUILD = [
      "libqt6widgets6 libqt6openglwidgets6", 1),
     # --- 会话名与触摸键盘 ---
     ("Session=plasmawayland.desktop", "Session=plasma.desktop", 1),
-    ("com.github.maliit.keyboard.desktop", "org.kde.plasma.keyboard.desktop", 2),
     # --- powerdevil 的 Qt6 插件路径变成 multiarch；不改就删不掉按键背光动作 ---
     ("/usr/lib/qt6/plugins/powerdevil/action/",
      "/usr/lib/aarch64-linux-gnu/qt6/plugins/powerdevil/action/", 1),
@@ -146,7 +147,6 @@ RULES_VERIFY = [
     ("caihong-ubuntu24-rootfs.ext4.sparse.img",
      "caihong-ubuntu26-rootfs.ext4.sparse.img", 1),
     ("plasmawayland.desktop", "plasma.desktop", 1),
-    ("/usr/bin/maliit-keyboard", "/usr/bin/plasma-keyboard", 1),
     ("KDE Plasma 5.27 Wayland", "KDE Plasma 6 Wayland", 1),
     ("Ubuntu 24.04 Rootfs", "Ubuntu 26.04 Rootfs", 1),
 ]
@@ -165,19 +165,19 @@ PY
     rc=0
     # 该消失的必须消失。注意 caihong-libcamera-ubuntu24-arm64.tar.gz 这类是上游
     # 固定资产名（24.04 编好的二进制，故意复用），不在检查范围内。
-    gone='maliit-keyboard|plasmawayland\.desktop|mesa-va-drivers|libkf5screen-bin|libqt6widgets6t64|libqt6openglwidgets6t64|Suites: noble|ubuntu24_kde_raw|ubuntu24-kde|caihong-ubuntu24-rootfs'
+    gone='plasmawayland\.desktop|org\.kde\.plasma\.keyboard\.desktop|mesa-va-drivers|libkf5screen-bin|libqt6widgets6t64|libqt6openglwidgets6t64|Suites: noble|ubuntu24_kde_raw|ubuntu24-kde|caihong-ubuntu24-rootfs'
     if grep -nE "$gone" "$BUILD" "$VERIFY" "$PACK"; then
         echo "[profile] !! 仍有 24.04 残留"
         rc=1
     fi
     # 该出现的必须出现
-    for pat in 'Suites: resolute' 'plasma-session-wayland' 'plasma-keyboard' \
-               'Session=plasma.desktop' 'org.kde.plasma.keyboard.desktop' \
+    for pat in 'Suites: resolute' 'plasma-session-wayland' 'maliit-keyboard' \
+               'Session=plasma.desktop' \
                'aarch64-linux-gnu/qt6/plugins/powerdevil' 'QSG_RHI_BACKEND=opengl' \
                'zh_CN.UTF-8 UTF-8'; do
         grep -qF "$pat" "$BUILD" || { echo "[profile] !! 构建脚本缺少 $pat"; rc=1; }
     done
-    for pat in 'plasma.desktop' '/usr/bin/plasma-keyboard' \
+    for pat in 'plasma.desktop' '/usr/bin/maliit-keyboard' \
                'ubuntu26_kde_raw.img' 'caihong-ubuntu26-rootfs.ext4.sparse.img'; do
         grep -qF "$pat" "$VERIFY" || { echo "[profile] !! verify 脚本缺少 $pat"; rc=1; }
     done
