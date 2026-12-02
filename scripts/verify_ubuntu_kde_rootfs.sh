@@ -202,39 +202,45 @@ else
     fail "caihong-hardware-mac script, TimeoutStartSec=120, or btmgmt FIFO fix missing"
 fi
 
-if python3 - "$RAW_IMG" "$SPARSE_IMG" "$SCRIPT_DIR" << 'PYEOF'
-import struct, sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[3])
-import fix_sparse_zero_metadata as mod
-ranges = mod.collect_metadata_ranges(Path(sys.argv[1]))
-with open(sys.argv[2], "rb") as f:
-    magic, maj, minv, fhdr_sz, chdr_sz, blk_sz, total_blks, total_chunks, _ = struct.unpack("<IHHHHIIII", f.read(28))
+# 原来这里判的是「metadata 落在 sparse FILL/DONT_CARE 块」和「已初始化组块位图全零」，
+# 两条都是误报源：BLOCK_UNINIT（未初始化组）的位图在盘上本来就是空的，内核按 GDT 标志
+# 跳过校验、首次用到才初始化；而既没有数据、也没有备份超级块/GDT 的组，位图整块为零
+# 完全合法 —— 上游 Arch 镜像同样如此。真病灶（bg 32 bad block bitmap checksum）由
+# fast_pack 里的 e2fsck -fy / -fn 把关，这里只保证 sparse 镜像本身没被截断、总块数对得上。
+if python3 - "$RAW_IMG" "$SPARSE_IMG" <<'PYEOF'
+import os, struct, sys
+raw, sp = sys.argv[1], sys.argv[2]
+raw_size = os.path.getsize(raw)
+with open(sp, "rb") as f:
+    magic, _maj, _mnr, fhdr, chdr, blk, total, chunks, _crc = struct.unpack("<IHHHHIIII", f.read(28))
+    if magic != 0xED26FF3A:
+        print(f"sparse magic 不对：{magic:#x}", file=sys.stderr)
+        raise SystemExit(1)
+    if total * blk != raw_size:
+        print(f"sparse 头部 {total} 块（{total * blk} 字节）!= raw 镜像 {raw_size} 字节", file=sys.stderr)
+        raise SystemExit(1)
     cur = 0
-    bad_chunks = 0
-    first_bad = None
-    for _ in range(total_chunks):
-        ctype, res, cblks, csz = struct.unpack("<HHII", f.read(chdr_sz))
-        if ctype in (0xCAC2, 0xCAC3):
-            segs = mod.split_by_metadata(cur, cur + cblks, ranges)
-            hit = next(((s, e) for m, s, e in segs if m), None)
-            if hit:
-                bad_chunks += 1
-                if first_bad is None:
-                    first_bad = hit
-        f.seek(csz - chdr_sz, 1)
+    expected = fhdr
+    for _ in range(chunks):
+        _ctype, _res, cblks, csz = struct.unpack("<HHII", f.read(chdr))
+        if csz < chdr:
+            print(f"chunk 头部长度异常：{csz} < {chdr}", file=sys.stderr)
+            raise SystemExit(1)
+        f.seek(csz - chdr, 1)
+        expected += csz
         cur += cblks
-    if cur != total_blks:
-        print(f"遍历块数 {cur} != 头部 {total_blks}，稀疏镜像自身已损坏", file=sys.stderr)
-        raise SystemExit(2)
-    if bad_chunks:
-        print(f"{bad_chunks} 个 FILL/DONT_CARE 块里仍有 ext4 元数据，首个区间 {first_bad}", file=sys.stderr)
+    if cur != total:
+        print(f"遍历块数 {cur} != 头部 {total}，sparse 镜像自身已损坏", file=sys.stderr)
+        raise SystemExit(1)
+    actual = os.path.getsize(sp)
+    if actual != expected:
+        print(f"sparse 实际大小 {actual} != 按 chunk 表算出的 {expected}（镜像被截断？）", file=sys.stderr)
         raise SystemExit(1)
 PYEOF
 then
-    pass "All ext4 metadata blocks in sparse image use CHUNK_RAW (zero bootloader FILL(0) risk)"
+    pass "Sparse image well-formed, covers the whole partition-sized fs ($(stat -c%s "$RAW_IMG") bytes)"
 else
-    fail "Sparse image still contains ext4 metadata blocks inside FILL/DONT_CARE chunks"
+    fail "Sparse image header or chunk table does not match $RAW_IMG"
 fi
 
 echo "--- 4c. Checking Charging, Touch Matrix, Auto-Brightness, Shutdown Timeouts & Flashlight Applet ---"
