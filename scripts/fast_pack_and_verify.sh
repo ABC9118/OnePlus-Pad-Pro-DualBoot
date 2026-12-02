@@ -220,7 +220,7 @@ fi
 chroot "$ROOTFS" /usr/local/sbin/caihong-fix-kwin-brightness || true
 
 # 5.5b 手写笔：上游那套 pen 协议层（pair / autoconnect / charge）我们一个都没带，
-#      所以蓝牙能连上但笔连不上扫掳模式。全量拷进去并 enable 定时器。
+#      所以蓝牙能连上但笔连不上扫掴模式。全量拷进去并 enable 定时器。
 for f in \
     usr/local/sbin/caihong-pen-pair \
     usr/local/sbin/caihong-pen-autoconnect \
@@ -250,8 +250,9 @@ for t in \
     ln -sf "/etc/systemd/system/$t" "$ROOTFS/etc/systemd/system/timers.target.wants/$t"
 done
 
-# 5.6 预装浏览器：Falkon（Qt/KDE 原生，arm64 有真 deb）。Firefox / Chromium
-#     在 24.04+ 只剩 snap 壳子，chroot 里根本装不出来，所以不用它们。
+# 5.6 预装浏览器：Epiphany（WebKitGTK，真 deb、触摸手势完整，设为默认）+ Falkon
+#     （Qt 原生，兜底）。Firefox 在 24.04+ 只剩 1:1snap1 过渡壳（Pre-Depends: snapd），
+#     Chromium 同理，chroot 里根本装不出来，所以这套镜像里没有它们。
 if [ ! -x "$ROOTFS/usr/bin/falkon" ]; then
     mount -t proc proc "$ROOTFS/proc" 2>/dev/null || true
     mount --bind /dev "$ROOTFS/dev" 2>/dev/null || true
@@ -269,12 +270,13 @@ if [ ! -x "$ROOTFS/usr/bin/falkon" ]; then
         printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' >> "$ROOTFS/etc/resolv.conf"
     fi
     echo "chroot DNS: $(tr '\n' ' ' < "$ROOTFS/etc/resolv.conf")"
-    chroot "$ROOTFS" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends falkon' \
-        || echo "[WARN] falkon 安装失败（构建不因此中止）"
+    chroot "$ROOTFS" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends epiphany-browser falkon' \
+        || echo "[WARN] 浏览器安装失败（构建不因此中止）"
     # U 盘：NTFS 走 ntfs-3g（内核没开 ntfs3），FAT32 由 dosfstools 覆盖，
     # exFAT 需要内核 CONFIG_EXFAT_FS（当前 caihong_defconfig 没开，装 exfatprogs 备用）。
-    # python3-pyqt6 是充电面板的运行时依赖。
-    chroot "$ROOTFS" bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ntfs-3g exfatprogs mtools python3-pyqt6' \
+    # python3-pyqt6 是充电面板的运行时依赖；pulseaudio-utils 提供 pactl，
+    # 排查音频时 KDE 设置里的「测试」按钮和脚本都要用它。
+    chroot "$ROOTFS" bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ntfs-3g exfatprogs mtools python3-pyqt6 pulseaudio-utils' \
         || echo "[WARN] 存储/面板依赖安装失败（构建不因此中止）"
     chroot "$ROOTFS" apt-get clean >/dev/null 2>&1 || true
     rm -rf "$ROOTFS/var/lib/apt/lists/"* 2>/dev/null || true
@@ -286,6 +288,12 @@ if [ ! -x "$ROOTFS/usr/bin/falkon" ]; then
     if [ -x "$ROOTFS/usr/bin/falkon" ]; then
         echo "浏览器：已预装 falkon"
     fi
+    if [ -x "$ROOTFS/usr/bin/epiphany" ]; then
+        echo "浏览器：已预装 epiphany（默认）"
+    fi
+    # 默认浏览器指向 Epiphany（Falkon 留作兜底）；桌面文件不存在时静默跳过
+    chroot "$ROOTFS" bash -c 'command -v xdg-settings >/dev/null && xdg-settings set default-web-browser org.gnome.Epiphany.desktop' \
+        || echo "[WARN] 默认浏览器设置失败（构建不因此中止）"
 fi
 
 # 5.7 音频路由 / 充电面板 / fcitx5 字号（rootfs 内补齐，不改上游包）
@@ -326,6 +334,13 @@ chroot "$ROOTFS" chown ubuntu:ubuntu /home/ubuntu/Desktop/caihong-charge.desktop
 install -d -m 0755 "$ROOTFS/etc/xdg/fcitx5/conf"
 install -m 0644 "$WORKSPACE/assets/fcitx5/classicui.conf" \
     "$ROOTFS/etc/xdg/fcitx5/conf/classicui.conf"
+
+# 5.7b 笔杆键 / 背光默认 15% / powerdevil 空闲降亮息屏 / RTC 回写
+bash "$WORKSPACE/scripts/caihong_extras_install.sh" "$ROOTFS"
+
+# 5.7c power-profiles-daemon：宿主编译（带 qcom cpufreq 驱动）后 DESTDIR 灌进 rootfs，
+#      失败必须中止——只有两档的 ppd 比没有更糟（用户以为切了 performance）。
+bash "$WORKSPACE/scripts/install_caihong_ppd.sh" "$ROOTFS"
 
 cat << 'EOF' > "$ROOTFS/etc/ld.so.conf.d/caihong.conf"
 /usr/local/lib
