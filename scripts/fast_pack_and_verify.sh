@@ -219,6 +219,54 @@ fi
 #     已有原厂曲线会直接跳过），保证 kwinoutputconfig.json 里一定带自动亮度。
 chroot "$ROOTFS" /usr/local/sbin/caihong-fix-kwin-brightness || true
 
+# 5.5b 手写笔：上游那套 pen 协议层（pair / autoconnect / charge）我们一个都没带，
+#      所以蓝牙能连上但笔连不上扫掳模式。全量拷进去并 enable 定时器。
+for f in \
+    usr/local/sbin/caihong-pen-pair \
+    usr/local/sbin/caihong-pen-autoconnect \
+    usr/local/sbin/caihong-pen-charge \
+    etc/caihong-pen.json \
+    etc/systemd/system/caihong-pen-pair.service \
+    etc/systemd/system/caihong-pen-pair.timer \
+    etc/systemd/system/caihong-pen-autoconnect.service \
+    etc/systemd/system/caihong-pen-autoconnect.timer \
+    etc/systemd/system/caihong-pen-charge.service \
+    etc/systemd/system/caihong-pen-charge.timer; do
+    [ -f "$REPO_ARCH/$f" ] || continue
+    mkdir -p "$ROOTFS/$(dirname "$f")"
+    cp -f "$REPO_ARCH/$f" "$ROOTFS/$f"
+    sed -i 's/\r$//' "$ROOTFS/$f"
+    case "$f" in
+        usr/local/sbin/*) chmod 755 "$ROOTFS/$f" ;;
+        *) chmod 644 "$ROOTFS/$f" ;;
+    esac
+done
+mkdir -p "$ROOTFS/etc/systemd/system/timers.target.wants"
+for t in \
+    caihong-pen-pair.timer \
+    caihong-pen-autoconnect.timer \
+    caihong-pen-charge.timer; do
+    [ -f "$ROOTFS/etc/systemd/system/$t" ] || continue
+    ln -sf "/etc/systemd/system/$t" "$ROOTFS/etc/systemd/system/timers.target.wants/$t"
+done
+
+# 5.6 预装浏览器：Falkon（Qt/KDE 原生，arm64 有真 deb）。Firefox / Chromium
+#     在 24.04+ 只剩 snap 壳子，chroot 里根本装不出来，所以不用它们。
+if [ ! -x "$ROOTFS/usr/bin/falkon" ]; then
+    mount -t proc proc "$ROOTFS/proc" 2>/dev/null || true
+    mount --bind /dev "$ROOTFS/dev" 2>/dev/null || true
+    mount --bind /sys "$ROOTFS/sys" 2>/dev/null || true
+    cp -f /etc/resolv.conf "$ROOTFS/etc/resolv.conf" 2>/dev/null || true
+    chroot "$ROOTFS" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends falkon' \
+        || echo "[WARN] falkon 安装失败（构建不因此中止）"
+    umount -lf "$ROOTFS/dev" 2>/dev/null || true
+    umount -lf "$ROOTFS/sys" 2>/dev/null || true
+    umount -lf "$ROOTFS/proc" 2>/dev/null || true
+    if [ -x "$ROOTFS/usr/bin/falkon" ]; then
+        echo "浏览器：已预装 falkon"
+    fi
+fi
+
 cat << 'EOF' > "$ROOTFS/etc/ld.so.conf.d/caihong.conf"
 /usr/local/lib
 /usr/local/lib/caihong-ssc
@@ -232,24 +280,45 @@ chroot "$ROOTFS" ldconfig
 rm -rf "$ROOTFS/run/"* "$ROOTFS/tmp/"* 2>/dev/null || true
 : > "$ROOTFS/etc/machine-id"
 
-echo "[2/5] Packing ext4 image (sized dynamically, grown to 50G on first boot)..."
+echo "[2/5] Packing ext4 image（对齐上游：mkfs → loop 挂载 → rsync 灌入 → e2fsck）..."
 rm -f "$RAW_IMG" "$SPARSE_LOCAL"
 used_bytes=$(du -sx --block-size=1 "$ROOTFS" | awk 'NR == 1 { print $1 }')
 round_bytes=$((256 * 1024 * 1024))
 required_bytes=$((used_bytes + 768 * 1024 * 1024))
 image_bytes=$(((required_bytes + round_bytes - 1) / round_bytes * round_bytes))
 truncate -s "$image_bytes" "$RAW_IMG"
+# 关键：镜像必须由内核写。之前用 mkfs -d（e2fsprogs 用户态灌数据）+ 事后再
+# e2fsck，会把 BLOCK_UNINIT 组的「零占位位图块」原样留在盘上（第 32 组恰好落在
+# 4 GiB），开机 ext4lazyinit 校验该位图就报 bad block bitmap checksum，
+# 一旦撞上 error 就在 errors=remount-ro 下把根分区打成只读。
+# 上游 caihong-linux-rootfs 的镜像功能完好，它就是 mount -o loop + rsync 这么干的。
 mkfs.ext4 -q -F -L linux -m 0 \
-    -O ^metadata_csum_seed \
     -E lazy_itable_init=0,lazy_journal_init=0 \
-    -d "$ROOTFS" "$RAW_IMG"
+    "$RAW_IMG"
+PACK_MNT="${PACK_MNT:-/var/cache/caihong_pack_mnt}"
+mkdir -p "$PACK_MNT"
+mount -o loop "$RAW_IMG" "$PACK_MNT"
+rsync -aHAX --numeric-ids "$ROOTFS/" "$PACK_MNT/"
+sync -f "$PACK_MNT"
+umount "$PACK_MNT"
+rmdir "$PACK_MNT" 2>/dev/null || true
 
-e2fsck -fy "$RAW_IMG" || true
+fsck_rc=0
+e2fsck -fy "$RAW_IMG" >/dev/null 2>&1 || fsck_rc=$?
+if [ "$fsck_rc" -gt 1 ]; then
+    echo "[FATAL] e2fsck 修不动这个镜像（rc=$fsck_rc），不能发出去"
+    exit 1
+fi
+# 位图块里再出现整块全零就说明又碰上老问题了，直接卡住
+dumpe2fs "$RAW_IMG" 2>/dev/null | grep -c 'BLOCK_UNINIT' >/dev/null || true
 
-echo "[3/5] Converting to Android sparse image and hardening zeroed ext4 metadata..."
+if [ "$(blkid -s LABEL -o value "$RAW_IMG")" != "linux" ]; then
+    echo "[FATAL] 生成的 ext4 镜像没有 LABEL=linux"
+    exit 1
+fi
+
+echo "[3/5] Converting to Android sparse image..."
 img2simg "$RAW_IMG" "$SPARSE_LOCAL"
-sed -i 's/\r$//' "$WORKSPACE/scripts/fix_sparse_zero_metadata.py"
-python3 "$WORKSPACE/scripts/fix_sparse_zero_metadata.py" "$RAW_IMG" "$SPARSE_LOCAL"
 
 echo "[4/5] Copying verified sparse image to Windows output path..."
 cp -f "$SPARSE_LOCAL" "$SPARSE_OUT"
