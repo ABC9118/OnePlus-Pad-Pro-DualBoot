@@ -76,6 +76,28 @@ LOCALE_NEW = "\n".join([
     'chroot "$ROOTFS" locale-gen',
 ])
 
+APT_UPDATE_OLD = 'chroot "$ROOTFS" apt-get update -y'
+# 注意：本块会被替换到 24.04 构建脚本里那行（原本缩进 4 个空格）的位置上，
+# 所以除首行外的缩进要在字符串里自带。
+APT_UPDATE_NEW = "\n".join([
+    "# ports.ubuntu.com 的 *-security 索引经常处在同步中（Release 里写的大小和实际",
+    "    # 下到的不一致），apt-get update 一次失败就会把整个构建带走。这里退避重试，",
+    "    # 每次失败先清掉半套索引再重来（不清的话 apt 会继续用坏索引，重试没意义）。",
+    "    for _apt_try in 1 2 3 4 5; do",
+    "        if chroot \"$ROOTFS\" apt-get update -y \\",
+    "            -o Acquire::Retries=3 -o Acquire::http::Timeout=30; then",
+    "            break",
+    "        fi",
+    "        echo \"[apt] update 第 ${_apt_try} 次失败（镜像同步中？），清索引后重试\"",
+    "        rm -rf \"$ROOTFS/var/lib/apt/lists/\"*",
+    "        if [ \"$_apt_try\" = 5 ]; then",
+    "            echo \"[apt] apt-get update 连续失败 5 次，放弃\"",
+    "            exit 1",
+    "        fi",
+    "        sleep $((_apt_try * 15))",
+    "    done",
+])
+
 RULES_BUILD = [
     # --- apt 源：noble -> resolute（四个 suite 均已确认存在）---
     ("Suites: noble noble-updates noble-backports noble-security",
@@ -113,6 +135,8 @@ RULES_BUILD = [
     ("Ubuntu 24.04.5 ARM64", "Ubuntu 26.04.1 ARM64", 2),
     ("KDE Plasma 5.27 Wayland, SDDM", "KDE Plasma 6 Wayland, SDDM", 1),
     ("for Plasma 5.27 Wayland", "for Plasma 6 Wayland", 1),
+    # --- apt：镜像同步导致的 update 失败，退避重试 ---
+    (APT_UPDATE_OLD, APT_UPDATE_NEW, 1),
 ]
 
 RULES_VERIFY = [
