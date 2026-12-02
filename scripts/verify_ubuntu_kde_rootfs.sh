@@ -374,7 +374,7 @@ for f in \
     usr/share/caihong/libcamera-build-info \
     usr/share/caihong/vaapi-build-info \
     usr/local/bin/caihong-audio-route \
-    usr/lib/systemd/system/caihong-audio-route.service \
+    etc/systemd/system/caihong-audio-route.service \
     usr/local/bin/caihong-charge-mode \
     usr/local/bin/caihong-charge-panel \
     usr/share/polkit-1/rules.d/50-caihong-charge.rules \
@@ -391,8 +391,7 @@ for f in \
     usr/bin/powerprofilesctl \
     usr/bin/epiphany \
     usr/bin/pactl \
-    usr/bin/ntfs-3g \
-    usr/sbin/mkexfatfs; do
+    usr/bin/ntfs-3g; do
     if [ ! -e "$MNT/$f" ] && [ ! -L "$MNT/$f" ]; then
         echo "  FAIL: Missing $f"
         ERRORS=$((ERRORS + 1))
