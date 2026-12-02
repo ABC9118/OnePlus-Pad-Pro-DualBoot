@@ -1,0 +1,78 @@
+--- a/src/ppd-driver-qcom-cpufreq.c	2026-12-02 23:52:59.550902509 +0800
++++ b/src/ppd-driver-qcom-cpufreq.c	2026-12-02 23:52:59.550902509 +0800
+@@ -64,6 +64,11 @@
+  * environment, see the packaging README. */
+ #define POWER_SAVER_PERCENT 70
+ 
++/* Highest frequency usable in balanced, as a percentage of the policy
++ * maximum. Caihong ships balanced capped at 80% so the tablet does not jump
++ * straight to the top OPP when the user picks the "normal" profile. */
++#define BALANCED_PERCENT 80
++
+ /* Highest GPU clock in power-saver, as a percentage of the GPU maximum. */
+ #define GPU_POWER_SAVER_PERCENT 50
+ 
+@@ -79,6 +84,7 @@
+   guint  max_freq;
+   guint  boost_freq;
+   guint  power_saver_max_freq;
++  guint  balanced_max_freq;
+ } PpdQcomPolicy;
+ 
+ typedef struct
+@@ -227,7 +233,8 @@
+ static gboolean
+ policy_init (const char     *policy_dir,
+              PpdQcomPolicy  *policy,
+-             guint           power_saver_percent_value)
++             guint           power_saver_percent_value,
++             guint           balanced_percent_value)
+ {
+   g_autofree char *scaling_driver_path = NULL;
+   g_autofree char *available_freqs_path = NULL;
+@@ -274,10 +281,15 @@
+                                                    power_saver_percent_value);
+   policy->power_saver_max_freq = MAX (policy->power_saver_max_freq,
+                                       policy->min_freq);
++  policy->balanced_max_freq = capped_max_freq (available_freqs_path,
++                                               policy->max_freq,
++                                               balanced_percent_value);
++  policy->balanced_max_freq = MAX (policy->balanced_max_freq, policy->min_freq);
+ 
+-  g_debug ("Found policy %s: min %u, max %u, boost %u, power-saver max %u",
++  g_debug ("Found policy %s: min %u, max %u, boost %u, power-saver max %u, balanced max %u",
+            policy->path, policy->min_freq, policy->max_freq,
+-           policy->boost_freq, policy->power_saver_max_freq);
++           policy->boost_freq, policy->power_saver_max_freq,
++           policy->balanced_max_freq);
+   return TRUE;
+ }
+ 
+@@ -374,6 +386,8 @@
+ 
+   self->cpu_power_saver_percent =
+     power_saver_percent ("PPD_QCOM_CPU_POWER_SAVER_PERCENT", POWER_SAVER_PERCENT);
++  guint balanced_percent =
++    power_saver_percent ("PPD_QCOM_CPU_BALANCED_PERCENT", BALANCED_PERCENT);
+   self->gpu_power_saver_percent =
+     power_saver_percent ("PPD_QCOM_GPU_POWER_SAVER_PERCENT", GPU_POWER_SAVER_PERCENT);
+ 
+@@ -388,7 +402,8 @@
+       continue;
+ 
+     path = g_build_filename (policy_dir, dirname, NULL);
+-    if (!policy_init (path, &policy, self->cpu_power_saver_percent))
++    if (!policy_init (path, &policy, self->cpu_power_saver_percent,
++                      balanced_percent))
+       continue;
+ 
+     g_array_append_val (self->policies, policy);
+@@ -455,6 +470,8 @@
+       max_freq = policy->boost_freq != 0 ? policy->boost_freq : policy->max_freq;
+       break;
+     case PPD_PROFILE_BALANCED:
++      max_freq = policy->balanced_max_freq;
++      break;
+     default:
+       max_freq = policy->max_freq;
+       break;

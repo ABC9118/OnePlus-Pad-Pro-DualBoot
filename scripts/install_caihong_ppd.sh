@@ -6,11 +6,11 @@
 #   * 宿主本来就是 arm64，编出来的二进制与 26.04 rootfs 的 glibc 向前兼容；
 #   * 不用为了编译往镜像里塞 build-essential / meson / 一堆 -dev 包，省 200+ MB。
 #
-# 版本钉死在上游 commit 1a151ccd（0.30），带两份补丁：
-#   0001  新增 ppd-driver-qcom-cpufreq.c：读取 /sys/devices/system/cpu/cpufreq/policy*
-#         的 scaling_available_frequencies，把三档映射成 CPU/GPU 频率上限。
-#         没有它，平板上只看得到 placeholder 两档，选 performance 也没效果。
-#   0002  balanced 档由「不限制」改为「最高频的 80%」，避免日常档一有负载就冲顶。
+# 版本钉死在上游 commit 1a151ccd（0.30），带三片补丁（按顺序打）：
+#   0001  新增 ppd-driver-qcom-cpufreq.c + 注册到构建与对象表
+#   0001b 头文件 ppd-driver-qcom-cpufreq.h 与 dbusmock 集成测试
+#   0002  balanced 档由「不限制」改为「最高频的 80%」，避免日常档一有负载就冲顶
+#         没有前两片，平板上只看得到 placeholder 两档，选 performance 也没效果。
 set -euo pipefail
 
 ROOTFS="${1:?用法: $0 <ROOTFS>}"
@@ -70,10 +70,12 @@ mkdir src
 tar -xzf ppd.tar.gz -C src --strip-components=1
 
 cd src
-for p in 0001-qcom-cpufreq-driver.patch 0002-balanced-percent-80.patch; do
+for p in 0001-qcom-cpufreq-driver.patch 0001b-qcom-header-and-tests.patch \
+         0002-balanced-percent-80.patch; do
     [ -f "$PPD_SRC_DIR/$p" ] || { echo "[FATAL] 缺补丁 $PPD_SRC_DIR/$p" >&2; exit 1; }
 done
 patch -p1 --batch < "$PPD_SRC_DIR/0001-qcom-cpufreq-driver.patch"
+patch -p1 --batch < "$PPD_SRC_DIR/0001b-qcom-header-and-tests.patch"
 patch -p1 --batch < "$PPD_SRC_DIR/0002-balanced-percent-80.patch"
 
 meson setup build \
@@ -107,6 +109,4 @@ fi
 [ -f "$ROOTFS/usr/share/dbus-1/system.d/net.hadess.PowerProfiles.conf" ] \
     || { echo "[FATAL] 缺少 D-Bus 策略文件" >&2; exit 1; }
 
-# 三档必须在容器里能解析出来（不启动守护进程，只读编译期枚举）
-"$CTL" --help >/dev/null 2>&1 || true
 echo "[ppd] power-profiles-daemon 0.30 + qcom 驱动已装入 $ROOTFS"
