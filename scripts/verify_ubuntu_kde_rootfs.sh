@@ -319,7 +319,7 @@ fi
 if grep -q "SYSTEMD_READY" "$MNT/etc/udev/rules.d/80-caihong-android-udisks.rules"; then
     fail "80-caihong-android-udisks.rules contains SYSTEMD_READY=0 (breaks NVRAM MAC reading)"
 else
-    pass "80-caihong-android-udisks.rules hides partitions cleanly via UDISKS_IGNORE=1 only"
+    pass "80-caihong-android-udisks.rules hides partitions cleanly via UDISK_IGNORE=1 only"
 fi
 
 if grep -q "powerButtonAction=64" "$MNT/home/ubuntu/.config/powermanagementprofilesrc" \
@@ -372,7 +372,27 @@ for f in \
     home/ubuntu/Desktop/caihong-camera.desktop \
     home/ubuntu/Desktop/caihong-flashlight.desktop \
     usr/share/caihong/libcamera-build-info \
-    usr/share/caihong/vaapi-build-info; do
+    usr/share/caihong/vaapi-build-info \
+    usr/local/bin/caihong-audio-route \
+    usr/lib/systemd/system/caihong-audio-route.service \
+    usr/local/bin/caihong-charge-mode \
+    usr/local/bin/caihong-charge-panel \
+    usr/share/polkit-1/rules.d/50-caihong-charge.rules \
+    usr/share/applications/caihong-charge.desktop \
+    home/ubuntu/Desktop/caihong-charge.desktop \
+    etc/xdg/fcitx5/conf/classicui.conf \
+    usr/local/bin/caihong-pen-rightclick.py \
+    etc/systemd/system/caihong-pen-button.service \
+    usr/local/bin/caihong-backlight-default \
+    etc/systemd/system/caihong-backlight-default.service \
+    etc/xdg/powerdevilrc \
+    etc/systemd/system/caihong-rtc-sync.service \
+    usr/libexec/power-profiles-daemon \
+    usr/bin/powerprofilesctl \
+    usr/bin/epiphany \
+    usr/bin/pactl \
+    usr/bin/ntfs-3g \
+    usr/sbin/mkexfatfs; do
     if [ ! -e "$MNT/$f" ] && [ ! -L "$MNT/$f" ]; then
         echo "  FAIL: Missing $f"
         ERRORS=$((ERRORS + 1))
