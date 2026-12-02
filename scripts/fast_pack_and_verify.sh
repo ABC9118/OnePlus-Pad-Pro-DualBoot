@@ -10,6 +10,7 @@ RAW_IMG="${RAW_IMG:-/var/cache/ubuntu24_kde_raw.img}"
 SPARSE_LOCAL="${SPARSE_LOCAL:-/var/cache/caihong-ubuntu24-kde.ext4.sparse.img}"
 SPARSE_OUT="${SPARSE_OUT:-$WORKSPACE/deploy/rootfs/caihong-ubuntu24-rootfs.ext4.sparse.img}"
 ADB_PUBKEY="${ADB_PUBKEY:-$HOME/.android/adbkey.pub}"
+# linux 分区固定 0x17486FB000 = 99999526912 字节（100 GB 十进制口径，与 flash 脚本一致）
 
 mkdir -p "$ARCH_MNT" "$(dirname "$SPARSE_OUT")"
 if ! mountpoint -q "$ARCH_MNT" && [ -n "${ARCH_RAW:-}" ]; then
@@ -256,9 +257,25 @@ if [ ! -x "$ROOTFS/usr/bin/falkon" ]; then
     mount -t proc proc "$ROOTFS/proc" 2>/dev/null || true
     mount --bind /dev "$ROOTFS/dev" 2>/dev/null || true
     mount --bind /sys "$ROOTFS/sys" 2>/dev/null || true
-    cp -f /etc/resolv.conf "$ROOTFS/etc/resolv.conf" 2>/dev/null || true
+    # chroot 里的 /etc/resolv.conf 是指向 /run/systemd/resolve/stub-resolv.conf 的
+    # 符号链接，而镜像里那个文件不存在（/run 是空的）。cp -f 会顺着链接写进不存在的
+    # 目录而静默失败，于是 apt 报 Temporary failure resolving 'ports.ubuntu.com'。
+    # 这里先摘掉链接换成真实文件，装完再把原链接还原（verify 要求它是链接）。
+    resolv_target="$(readlink "$ROOTFS/etc/resolv.conf" 2>/dev/null || true)"
+    rm -f "$ROOTFS/etc/resolv.conf"
+    if [ -s /etc/resolv.conf ]; then
+        cp -f /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
+    fi
+    if [ ! -s "$ROOTFS/etc/resolv.conf" ] || grep -qE '^nameserver (127\.|::1)' "$ROOTFS/etc/resolv.conf"; then
+        printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' >> "$ROOTFS/etc/resolv.conf"
+    fi
+    echo "chroot DNS: $(tr '\n' ' ' < "$ROOTFS/etc/resolv.conf")"
     chroot "$ROOTFS" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends falkon' \
         || echo "[WARN] falkon 安装失败（构建不因此中止）"
+    chroot "$ROOTFS" apt-get clean >/dev/null 2>&1 || true
+    rm -rf "$ROOTFS/var/lib/apt/lists/"* 2>/dev/null || true
+    rm -f "$ROOTFS/etc/resolv.conf"
+    ln -sf "${resolv_target:-/run/systemd/resolve/stub-resolv.conf}" "$ROOTFS/etc/resolv.conf"
     umount -lf "$ROOTFS/dev" 2>/dev/null || true
     umount -lf "$ROOTFS/sys" 2>/dev/null || true
     umount -lf "$ROOTFS/proc" 2>/dev/null || true
@@ -283,17 +300,28 @@ rm -rf "$ROOTFS/run/"* "$ROOTFS/tmp/"* 2>/dev/null || true
 echo "[2/5] Packing ext4 image（对齐上游：mkfs → loop 挂载 → rsync 灌入 → e2fsck）..."
 rm -f "$RAW_IMG" "$SPARSE_LOCAL"
 used_bytes=$(du -sx --block-size=1 "$ROOTFS" | awk 'NR == 1 { print $1 }')
-round_bytes=$((256 * 1024 * 1024))
-required_bytes=$((used_bytes + 768 * 1024 * 1024))
-image_bytes=$(((required_bytes + round_bytes - 1) / round_bytes * round_bytes))
+required_bytes=$((used_bytes + 1024 * 1024 * 1024))
+# 镜像按【整分区尺寸】建，不是「实际占用 + 一点余量」。原因：
+# 老做法的镜像只有约 4 GiB，开机 caihong-grow-rootfs 跑 resize2fs 在线扩容到 93 GiB，
+# 而扩容新增的第一组（bg 32，块 1048576，正好 4 GiB，就是原镜像末尾）被标成
+# 「已初始化」却留着整块全零的块位图。此后每次开机 ext4lazyinit 一校验它就报
+#   EXT4-fs error: ext4_validate_block_bitmap: bg 32: bad block bitmap checksum
+# 撞上 fstab 的 errors=remount-ro，整块根分区立刻变只读 —— 应用菜单空、WiFi 面板
+# 报 does not support adding connections、fcitx5 全废，都是这一条的下游症状。
+# 直接把 fs 建成分区大小，开机 resize2fs 无事可做（"nothing to do"），这条竞态从根上消失。
+TARGET_IMAGE_BYTES="${TARGET_IMAGE_BYTES:-99999526912}"
+if [ "$required_bytes" -gt "$TARGET_IMAGE_BYTES" ]; then
+    echo "[FATAL] rootfs 需要 ${required_bytes} 字节，已超过 linux 分区 ${TARGET_IMAGE_BYTES} 字节"
+    exit 1
+fi
+image_bytes="$TARGET_IMAGE_BYTES"
 truncate -s "$image_bytes" "$RAW_IMG"
-# 关键：镜像必须由内核写。之前用 mkfs -d（e2fsprogs 用户态灌数据）+ 事后再
-# e2fsck，会把 BLOCK_UNINIT 组的「零占位位图块」原样留在盘上（第 32 组恰好落在
-# 4 GiB），开机 ext4lazyinit 校验该位图就报 bad block bitmap checksum，
-# 一旦撞上 error 就在 errors=remount-ro 下把根分区打成只读。
-# 上游 caihong-linux-rootfs 的镜像功能完好，它就是 mount -o loop + rsync 这么干的。
-mkfs.ext4 -q -F -L linux -m 0 \
-    -E lazy_itable_init=0,lazy_journal_init=0 \
+# 镜像必须由内核写：mkfs -d（e2fsprogs 用户态灌树）会把未初始化组的零占位位图原样
+# 留在盘上。上游 caihong-linux-rootfs 就是 mkfs → mount -o loop → rsync 这么做的。
+# lazy_itable_init=1 让 inode table 保持空洞（93 GiB 全写零要多 1.5 GiB 磁盘和十几分钟），
+# 首次用到时由内核初始化，是 ext4 的常规行为。
+mkfs.ext4 -q -F -L linux -m 0 -b 4096 \
+    -E lazy_itable_init=1,lazy_journal_init=1 \
     "$RAW_IMG"
 PACK_MNT="${PACK_MNT:-/var/cache/caihong_pack_mnt}"
 mkdir -p "$PACK_MNT"
@@ -309,8 +337,21 @@ if [ "$fsck_rc" -gt 1 ]; then
     echo "[FATAL] e2fsck 修不动这个镜像（rc=$fsck_rc），不能发出去"
     exit 1
 fi
-# 位图块里再出现整块全零就说明又碰上老问题了，直接卡住
-dumpe2fs "$RAW_IMG" 2>/dev/null | grep -c 'BLOCK_UNINIT' >/dev/null || true
+# 修完再只读复查一遍：e2fsck 才是「位图/位图校验和是否自洽」的权威，
+# 之前 verify 里那套「metadata 落在 sparse FILL 块」的启发式全是误报。
+fsck_rc=0
+e2fsck -fn "$RAW_IMG" >/tmp/e2fsck_recheck.log 2>&1 || fsck_rc=$?
+if [ "$fsck_rc" -ne 0 ]; then
+    echo "[FATAL] e2fsck -fn 复查不干净（rc=$fsck_rc），镜像不能发出去"
+    grep -E '^(Pass|.*error|.*Error)' /tmp/e2fsck_recheck.log | head -20 || true
+    exit 1
+fi
+img_blocks=$(dumpe2fs -h "$RAW_IMG" 2>/dev/null | awk -F: '/^Block count/{gsub(/ /,"",$2); print $2}')
+if [ -z "$img_blocks" ] || [ "$((img_blocks * 4096))" -ne "$image_bytes" ]; then
+    echo "[FATAL] 镜像块数与分区尺寸不符：${img_blocks:-?} 块 vs ${image_bytes} 字节"
+    exit 1
+fi
+echo "镜像块数 ${img_blocks}（$((img_blocks * 4096)) 字节），与 linux 分区一致"
 
 if [ "$(blkid -s LABEL -o value "$RAW_IMG")" != "linux" ]; then
     echo "[FATAL] 生成的 ext4 镜像没有 LABEL=linux"
