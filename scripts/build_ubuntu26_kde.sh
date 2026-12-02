@@ -77,6 +77,32 @@ LOCALE_NEW = "\n".join([
 ])
 
 APT_UPDATE_OLD = 'chroot "$ROOTFS" apt-get update -y'
+APT_INSTALL_OLD = '    chroot "$ROOTFS" apt-get install -y --no-install-recommends \\'
+# 同理：update 成功不代表 install 能成。ports 的 *-security 索引偶尔比 pool 新，
+# 索引里的版本（如 util-linux 2.41.3-3ubuntu2.4）已经被从 pool 撤掉，apt 会连报
+# 一串 404 整个构建挂掉。这里包一层「刷新索引 + 重装」，最多 6 次。
+APT_INSTALL_NEW = "\n".join([
+    "    # 这条 install 偶尔会被 security 池坑：索引里的版本已经不在 pool 里，",
+    "    # apt 连报一串 404 直接失败。每次失败先清索引、重 update、再把没配完的包收尾。",
+    "    _caihong_apt_install() {",
+    "        _try=1",
+    "        while [ \"$_try\" -le 6 ]; do",
+    "            if chroot \"$ROOTFS\" apt-get install -y --no-install-recommends \\",
+    "                -o Acquire::Retries=5 -o Acquire::http::Timeout=60 \"$@\"; then",
+    "                return 0",
+    "            fi",
+    "            echo \"[apt] install 第 ${_try} 次失败（security 池与索引不同步？），清索引重试\"",
+    "            rm -rf \"$ROOTFS/var/lib/apt/lists/\"*",
+    "            chroot \"$ROOTFS\" apt-get update -y >/dev/null 2>&1 || true",
+    "            chroot \"$ROOTFS\" dpkg --configure -a >/dev/null 2>&1 || true",
+    "            _try=$((_try + 1))",
+    "            if [ \"$_try\" -le 6 ]; then sleep 20; fi",
+    "        done",
+    "        echo \"[FATAL] apt-get install 连续 6 次失败，放弃\"",
+    "        return 1",
+    "    }",
+    "    _caihong_apt_install \\",
+])
 # 注意：本块会被替换到 24.04 构建脚本里那行（原本缩进 4 个空格）的位置上，
 # 所以除首行外的缩进要在字符串里自带。
 APT_UPDATE_NEW = "\n".join([
@@ -138,6 +164,9 @@ RULES_BUILD = [
     ("for Plasma 5.27 Wayland", "for Plasma 6 Wayland", 1),
     # --- apt：镜像同步导致的 update 失败，退避重试 ---
     (APT_UPDATE_OLD, APT_UPDATE_NEW, 1),
+    # --- apt：security 索引指向已撤包的版本时，install 会 404，刷新重装 ---
+    # 必须排在 update 规则之后：本规则新插入的文本里又含 update 那一行。
+    (APT_INSTALL_OLD, APT_INSTALL_NEW, 1),
 ]
 
 RULES_VERIFY = [
@@ -174,7 +203,7 @@ PY
     for pat in 'Suites: resolute' 'plasma-session-wayland' 'maliit-keyboard' \
                'Session=plasma.desktop' \
                'aarch64-linux-gnu/qt6/plugins/powerdevil' 'QSG_RHI_BACKEND=opengl' \
-               'zh_CN.UTF-8 UTF-8'; do
+               'zh_CN.UTF-8 UTF-8' '_caihong_apt_install'; do
         grep -qF "$pat" "$BUILD" || { echo "[profile] !! 构建脚本缺少 $pat"; rc=1; }
     done
     for pat in 'plasma.desktop' '/usr/bin/maliit-keyboard' \
