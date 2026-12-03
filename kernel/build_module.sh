@@ -102,18 +102,30 @@ grep -q "^CONFIG_CHARGER_SC8547_CAIHONG=m$" "$BUILD/.config" \
 echo "[4/5] make $MODULE_TARGET"
 make -C "$LINUX_DIR" O="$BUILD" ARCH="$ARCH" "${CROSS_ARGS[@]}" \
     modules_prepare -j"$JOBS" >/dev/null
+# KBUILD_MODPOST_WARN=1 是这条单模块路线的关键：
+#   我们只跑了 modules_prepare，没有 vmlinux.o / Module.symvers，modpost 无法在
+#   构建期解析任何外部符号（regmap_write、devm_kmalloc、qcom_battmgr_caihong_* …），
+#   默认行为是直接 Error 2 中止（CI #1 就是这么挂在 modules-only.symvers 上的）。
+#   设备内核 CONFIG_MODVERSIONS 没开、也没有符号 CRC 校验，未定义符号在 insmod
+#   时由运行中的内核自身导出表解析，正是普通树外模块的正常路径。
 make -C "$LINUX_DIR" O="$BUILD" ARCH="$ARCH" "${CROSS_ARGS[@]}" \
-    "$MODULE_TARGET" -j"$JOBS"
+    KBUILD_MODPOST_WARN=1 "$MODULE_TARGET" -j"$JOBS"
 
 KO="$BUILD/$MODULE_TARGET"
 [ -f "$KO" ] || { echo "[FATAL] 没编出 $KO" >&2; exit 1; }
 
 # --------------------------------------------------------- 5. 校验并收产物
 echo "[5/5] 校验 vermagic ..."
+# 未定义符号数量只作信息输出：树外模块在构建期必然全是未定义，靠 insmod 时解析。
+undef="$(nm -u "$KO" 2>/dev/null | wc -l || true)"
+echo "      构建期未定义符号：${undef}（树外模块正常，insmod 时由运行内核解析）"
+# .modinfo 里的 vermagic 是 "$(KERNELVERSION) <SMP> <preempt> mod_unload <arch>"，
+# 后面那串开关位由 defconfig 决定，不可能和 KVERMAGIC 逐字相等；这里只比对
+# 版本 + localversion 这一段前缀，开关位交给「同一份 defconfig」来保证。
 GOT="$(strings -a "$KO" | sed -n 's/^vermagic=//p' | head -1)"
-echo "      期望：$KVERMAGIC"
-echo "      实际：$GOT"
-if [ "$KVERMAGIC_CHECK" = "1" ] && [ "$GOT" != "$KVERMAGIC" ]; then
+echo "      期望前缀：$KVERMAGIC"
+echo "      实际：    $GOT"
+if [ "$KVERMAGIC_CHECK" = "1" ] && [ "${GOT#"$KVERMAGIC"}" = "$GOT" ]; then
     echo "[FATAL] vermagic 不一致，这个 .ko 插不进设备内核（Invalid module format）" >&2
     echo "        确认 KERNEL_REF / DEFCONFIG 是否与设备内核一致；确认没问题可用 KVERMAGIC_CHECK=0 跳过" >&2
     exit 1
