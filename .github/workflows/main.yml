@@ -437,11 +437,20 @@ jobs:
           ' /tmp/arts.json)"
           [ -n "$RID" ] || { echo "::error::没有未过期的 caihong-debs artifact，先跑一次 p1-debs"; exit 1; }
           gh run download "$RID" -n caihong-debs -D dist
-          echo "deb 来源 run: $RID，共 $(ls -1 dist | wc -l) 个包"
+          # boot 镜像必须与 caihong-kernel 同 tag：deb 线自己不编内核，
+          # 拿别的 boot（比如上一版 legacy 的）配这套模块树，面板驱动会加载失败 → 只有背光。
+          test -s dist/caihong-boot-linux.img || {
+            echo "::error::caihong-debs 里没有 caihong-boot-linux.img（该 artifact 由旧 p1-debs 产出，需重跑 p1-debs）"
+            exit 1
+          }
+          mkdir -p deploy/boot
+          cp -f dist/caihong-boot-linux.img deploy/boot/caihong-boot-linux.img
+          echo "boot 镜像与内核包同源：$(ls -lh deploy/boot/caihong-boot-linux.img | awk '{print $5}')"
+          echo "deb 来源 run: $RID，共 $(ls -1 dist/*.deb | wc -l) 个包"
           {
             echo "### rootfs 装配方式"
             echo
-            echo "\`deb\`（dpkg 装配，包来自 run \`$RID\`，共 $(ls -1 dist | wc -l) 个）"
+            echo "\`deb\`（dpkg 装配，包来自 run \`$RID\`，共 $(ls -1 dist/*.deb | wc -l) 个）"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build KDE Plasma rootfs
@@ -455,6 +464,16 @@ jobs:
             # deb 模式跳过了 Stage kernel artifacts，KVER 得就从装好的包树里取（发布文案要用）
             KVER="$(ls -1 /var/cache/ubuntu_kde_build/usr/lib/modules | head -1)"
             test -n "$KVER"
+            # 硬断言：装了几个 caihong 包必须等于 dist 里的 deb 个数。
+            # 之前出现过 11/12：有一个包装失败却照样出了镜像，这种不许发。
+            INST="$(sudo chroot /var/cache/ubuntu_kde_build dpkg -l 2>/dev/null | grep -c '^ii  caihong' || true)"
+            WANT="$(ls -1 "$PWD"/dist/*.deb | wc -l)"
+            echo "已装 caihong 包 $INST / dist 里 $WANT"
+            if [ "$INST" != "$WANT" ]; then
+              echo "::error::caihong 包安装数 $INST != dist 里的 $WANT，镜像不完整，停止"
+              sudo chroot /var/cache/ubuntu_kde_build dpkg -l | grep caihong || true
+              exit 1
+            fi
             echo "KVER=$KVER" >> "$GITHUB_ENV"
             echo "内核版本 \`$KVER\`（来自 caihong-kernel 包）" >> "$GITHUB_STEP_SUMMARY"
           else
