@@ -31,6 +31,14 @@ CURRENT_NOW**，`current_ua` 于是保持栈上垃圾值。后果是真机上 vb
 `POWER_SUPPLY_PROP_CURRENT_NOW`（读失败不致命，按“未知”处理即不拿电流做门限）、
 两处判据（`full` 与曲线 `point->exit`）都要求电流已经落到 1.5 A 以下。
 
+## 内核 config 基线（snapshot）
+
+`kernel/configs/caihong_defconfig.snapshot` 是与产线内核同基线的**完整 `.config` 快照**（10279 行，sha256 `dd12e445322dec22bdfcbfbb471ecf43882779795b0c2d9915ccdca3a7a30e95`），对应 `Osilvfe/linux@65fe223c56b8`、vermagic `7.3.0-g65fe223c56b8-dirty`（deb 包版本 `7.3.0+git65fe223.20261204.*`）。
+
+- 它由根目录旧文件 `caihong-known-good.txt` 改名而来；`config-running.txt` 曾与它逐字节相同，已删除（无独立信息）。
+- 它是 **full `.config` 快照**，不是内核树里的精简 `arch/arm64/configs/caihong_defconfig`；用途是配置对照、差异审查与 `mainline-kernel.yml` 的可选输入（该 workflow 会把它复制为 `caihong_defconfig` 再 `make caihong_defconfig`）。
+- 产线 rootfs 构建（`scripts/build_kernel_snapd.sh`）默认使用内核树自带的 `caihong_defconfig`，不直接读这份快照；改动内核配置应在内核树侧修改并重新构建，验证通过后再回导更新本快照与 sha256。
+
 ## build_module.sh
 
 ```bash
