@@ -20,8 +20,8 @@ mkdir -p "$ROOTFS/usr/local/bin" "$ROOTFS/etc/systemd/system"
 # 1d) caihong-pen-button: 笔杆键(蓝牙 HID 上报 KEY_F20) -> 在笔尖位置右键
 #     这块面板悬停时 input 子系统的 ABS 状态不更新, 只有落笔才更新, 但驱动在
 #     pen_stats 里保留了实时 raw_x/raw_y(悬停也在变), 且与 ABS_X/ABS_Y 是 1:1.
-#     脚本合成一个绝对坐标虚拟数位笔, 把实时笔尖坐标 + BTN_STYLUS 发出去,
-#     KWin 的 331->BTN_RIGHT 重映射就在笔尖处点右键, 不依赖光标位置.
+#     脚本合成一个绝对坐标虚拟数位笔, 把实时笔尖坐标 + BTN_RIGHT 发出去,
+#     右键就落在笔尖处, 不依赖光标位置, 也不依赖 KWin 的按键重映射.
 cat << 'PYEOF' > "$ROOTFS/usr/local/bin/caihong-pen-rightclick.py"
 #!/usr/bin/env python3
 """Caihong: 笔杆按键(F20) -> 在笔尖位置右键.
@@ -32,9 +32,9 @@ cat << 'PYEOF' > "$ROOTFS/usr/local/bin/caihong-pen-rightclick.py"
   2. 这块面板悬停时 input 子系统的 ABS 状态不更新, 只有落笔才更新,
      但驱动在 /sys/bus/spi/devices/spi0.0/pen_stats 里保留了实时 raw_x/raw_y
      (悬停也在变), 且 raw 与 ABS_X/ABS_Y 是 1:1 关系(驱动不做缩放).
-  3. 本脚本合成一个"虚拟数位笔"(绝对坐标 + BTN_TOOL_PEN + BTN_STYLUS),
-     按下 F20 时把 sysfs 里的实时笔尖坐标和 BTN_STYLUS 一起发出去,
-     KWin 的 331->BTN_RIGHT 重映射就会在笔尖处点右键, 不依赖光标位置.
+  3. 本脚本合成一个"虚拟数位笔"(绝对坐标 + BTN_TOOL_PEN),
+     按下 F20 时把 sysfs 里的实时笔尖坐标和 BTN_RIGHT 一起发出去,
+     合成设备直接发 BTN_RIGHT, 不再依赖 KWin 里 331->BTN_RIGHT 的重映射.
 
 用法:
   sudo python3 caihong-pen-rightclick.py [-v]
@@ -74,6 +74,7 @@ SYN_REPORT = 0
 
 ABS_X, ABS_Y, ABS_PRESSURE = 0, 1, 24
 BTN_TOOL_PEN, BTN_TOUCH, BTN_STYLUS = 320, 330, 331
+BTN_RIGHT = 273          # 直接发右键，省掉 KWin 里 331->BTN_RIGHT 的重映射
 INPUT_PROP_DIRECT = 1
 KEY_F20 = 191
 
@@ -164,13 +165,13 @@ def read_tip(stats_path, fallback):
 
 
 class TabletEmitter:
-    """合成一个绝对坐标数位笔, 只用来发笔尖坐标 + BTN_STYLUS."""
+    """合成一个绝对坐标数位笔, 只用来发笔尖坐标 + BTN_RIGHT."""
 
     def __init__(self, xmin, xmax, ymin, ymax):
         self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         for code in (EV_SYN, EV_KEY, EV_ABS):
             fcntl.ioctl(self.fd, UI_SET_EVBIT, code)
-        for code in (BTN_TOOL_PEN, BTN_TOUCH, BTN_STYLUS):
+        for code in (BTN_TOOL_PEN, BTN_TOUCH, BTN_STYLUS, BTN_RIGHT):
             fcntl.ioctl(self.fd, UI_SET_KEYBIT, code)
         for code in (ABS_X, ABS_Y, ABS_PRESSURE):
             fcntl.ioctl(self.fd, UI_SET_ABSBIT, code)
@@ -207,10 +208,10 @@ class TabletEmitter:
         self._emit(EV_ABS, ABS_Y, y)
         self._emit(EV_ABS, ABS_PRESSURE, 0)
         self._syn()
-        self._emit(EV_KEY, BTN_STYLUS, 1)
+        self._emit(EV_KEY, BTN_RIGHT, 1)
         self._syn()
         time.sleep(0.02)
-        self._emit(EV_KEY, BTN_STYLUS, 0)
+        self._emit(EV_KEY, BTN_RIGHT, 0)
         self._syn()
         self._emit(EV_KEY, BTN_TOOL_PEN, 0)
         self._syn()
@@ -286,13 +287,24 @@ ConditionPathExists=/sys/bus/spi/devices/spi0.0/pen_stats
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/caihong-pen-rightclick.py
-Restart=always
-RestartSec=3
+Restart=on-failure
+RestartSec=5
 Nice=-5
 
 [Install]
 WantedBy=multi-user.target
 EOF
+
+# 笔是蓝牙连上才出现的，开机时 multi-user 阶段常常还没有 /dev/input/eventX，
+# 之前靠 Restart=always 每 3 秒盲扫（前 13 次都扫不到）。改成 udev 一出现就拉起。
+mkdir -p "$ROOTFS/etc/udev/rules.d"
+cat << 'EOF' > "$ROOTFS/etc/udev/rules.d/90-caihong-pen-button.rules"
+ACTION=="add", SUBSYSTEM=="input", KERNEL=="event*", \
+  ATTRS{name}=="OnePlus Pencil", TAG+="systemd", \
+  ENV{SYSTEMD_WANTS}+="caihong-pen-button.service"
+EOF
+chmod 0644 "$ROOTFS/etc/udev/rules.d/90-caihong-pen-button.rules"
+
 chmod 0644 "$ROOTFS/etc/systemd/system/caihong-pen-button.service"
 
 # ------------------------------------------------------- 1e 背光默认 15%
@@ -326,6 +338,46 @@ ExecStart=/usr/local/bin/caihong-backlight-default
 WantedBy=multi-user.target
 EOF
 chmod 0644 "$ROOTFS/etc/systemd/system/caihong-backlight-default.service"
+
+# 1e2 开机亮度回填
+# PowerDevil 起图形会话时会按自己的 AC 档把背光顶到 100%（kwinoutputconfig 里
+# 写好的 0.15 会被它覆盖），所以除了首启那次，每次开机在 graphical.target 之后
+# 再按「用户上次设定的百分比」写一遍背光。百分比由控制中心的 brightness 命令落到
+# /var/lib/caihong/backlight-pct。
+cat << 'EOF' > "$ROOTFS/usr/local/bin/caihong-backlight-restore"
+#!/bin/sh
+B=/sys/class/backlight/ktz8866-backlight
+SAVED=/var/lib/caihong/backlight-pct
+[ -d "$B" ] || exit 0
+pct=$(cat "$SAVED" 2>/dev/null)
+case "$pct" in ''|*[!0-9]*) pct=15 ;; esac
+[ "$pct" -ge 1 ] && [ "$pct" -le 100 ] || pct=15
+max=$(cat "$B/max_brightness" 2>/dev/null) || exit 0
+[ -n "$max" ] && [ "$max" -gt 0 ] || exit 0
+echo $(( max * pct / 100 )) > "$B/brightness" 2>/dev/null || exit 1
+EOF
+chmod 0755 "$ROOTFS/usr/local/bin/caihong-backlight-restore"
+
+cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-backlight-restore.service"
+[Unit]
+Description=Restore the user's backlight percentage after PowerDevil applies its own
+After=graphical.target
+ConditionPathExists=/sys/class/backlight/ktz8866-backlight
+
+[Service]
+Type=oneshot
+# PowerDevil 在会话起来后几秒内才写背光，抢在它前面就等于没写。
+ExecStartPre=/bin/sleep 6
+ExecStart=/usr/local/bin/caihong-backlight-restore
+
+[Install]
+WantedBy=graphical.target
+EOF
+chmod 0644 "$ROOTFS/etc/systemd/system/caihong-backlight-restore.service"
+mkdir -p "$ROOTFS/etc/systemd/system/graphical.target.wants"
+ln -sf /etc/systemd/system/caihong-backlight-restore.service \
+    "$ROOTFS/etc/systemd/system/graphical.target.wants/caihong-backlight-restore.service"
+
 
 # ------------------------------------------------- 1f powerdevil 默认策略
 mkdir -p "$ROOTFS/etc/xdg"
