@@ -505,8 +505,9 @@ jobs:
             bash -n scripts/pack_rootfs.sh
             sudo -E bash scripts/pack_rootfs.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
           else
+            # 打包入口同样由 profile 决定：24.04 → legacy 那套，26.04 → scripts/pack_rootfs.sh
             sudo -E ARCH_RAW=/var/cache/arch.raw.img \
-              bash scripts/legacy/fast_pack_and_verify.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
+              bash "$PACK_ENTRY" 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
           fi
 
       - name: Compress and split release assets
