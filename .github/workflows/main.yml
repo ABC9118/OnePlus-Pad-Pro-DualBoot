@@ -570,6 +570,10 @@ jobs:
             echo "# $IMG_TITLE 双系统镜像（$(date -u +%Y-%m-%d)）"
             echo
             echo "- 内核：\`$KVER\`（144Hz / 闪光灯 / Pogo 动态输入补丁）"
+            if [ "${{ inputs.rootfs_engine }}" = "deb" ]; then
+              echo "- 装配方式：deb（dpkg 装配，包来自 p1-debs 的 caihong-debs artifact，boot 与内核同 tag）"
+              echo "- 自证：刷完执行 \`sudo caihong-accept\`；12 项判据见 \`/usr/share/doc/caihong/P4_ACCEPTANCE.md\`"
+            fi
             echo "- 构建：$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "- 提交：\`$GITHUB_SHA\`"
             echo
