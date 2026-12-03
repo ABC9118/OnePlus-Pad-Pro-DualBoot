@@ -5,7 +5,10 @@
 
 两个表的列序不同，别弄反：
   packaging/map.tsv      包名<TAB>路径前缀
-  packaging/exclude.txt  路径前缀<TAB>必须包含的子串（可省略）
+  packaging/exclude.txt  路径前缀<TAB>必须保留的子串（可省略）
+
+语义：带 keep 的规则 = “这个前缀下，只有含 keep 的留下，其余丢掉”。
+      如 `/etc/systemd/\tcaihong` → 只保留 caihong 的单元，丢弃 default.target 等发行版软链。
 """
 import collections
 import pathlib
@@ -31,7 +34,6 @@ def main() -> int:
         print(f"ERROR: 找不到 {src}", file=sys.stderr)
         return 2
 
-    # map.tsv: 包名在前
     map_rules = []
     for cols in read_rows(pathlib.Path("packaging/map.tsv")):
         if len(cols) >= 2 and cols[0] and cols[1].startswith("/"):
@@ -41,7 +43,6 @@ def main() -> int:
         print("::error::map.tsv 没解析出任何规则（列序应为 包名<TAB>路径前缀）", file=sys.stderr)
         return 1
 
-    # exclude.txt: 前缀在前
     ex_rules = []
     for cols in read_rows(pathlib.Path("packaging/exclude.txt")):
         if cols and cols[0].startswith("/"):
@@ -49,15 +50,15 @@ def main() -> int:
 
     def excluded(path: str) -> bool:
         for prefix, keep in ex_rules:
-            if path.startswith(prefix) and (not keep or keep in path):
+            if path.startswith(prefix) and (not keep or keep not in path):
                 return True
         return False
 
     groups = collections.defaultdict(list)
-    dropped = 0
+    dropped = []
     for path in src.read_text().split():
         if excluded(path):
-            dropped += 1
+            dropped.append(path)
             continue
         pkg = "caihong-platform"
         for prefix, name in map_rules:
@@ -74,7 +75,13 @@ def main() -> int:
         print(f"{len(items):5d}  {target}")
 
     total = sum(len(v) for v in groups.values())
-    print(f"共 {len(map_rules)} 条前缀规则；合计 {total} 条 -> {len(groups)} 个包，排除 {dropped} 条系统级配置")
+    print(f"共 {len(map_rules)} 条前缀规则；合计 {total} 条 -> {len(groups)} 个包，排除 {len(dropped)} 条系统级配置")
+    for p in sorted(dropped):
+        print(f"  - {p}")
+    for prefix, keep in ex_rules:
+        kept = [p for p in src.read_text().split() if p.startswith(prefix) and (keep and keep in p)]
+        if keep and not kept:
+            print(f"::warning::前缀 {prefix} 下没有一条命中保留串 {keep}，规则可能写反了")
     if len(groups) == 1:
         print("::warning::只分出了 1 个包，map.tsv 很可能没生效")
     return 0
