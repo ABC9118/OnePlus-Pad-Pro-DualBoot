@@ -1,0 +1,125 @@
+name: p1-compare
+
+# P1.5 最后一项验收：文件级对比「deb 装配出来的镜像」与「线上正在跑的镜像」。
+# dpkg -l 一致只能说明包一致；包里的文件有没有少、镜像脚本手工补的东西有没有丢，
+# 只有把两张镜像都挂起来逐文件比才知道。
+#
+# 做法：两边都 相对路径 + 类型 + 权限 + 大小 列表，剔除易变路径后 diff。
+# 输出：只在新 / 只在参考 的数量与按一级目录分布，另附前 200 行明细。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/deb-packaging]
+    paths:
+      - '.github/workflows/p1-compare.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: p1-compare-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TAG: v0.2.0-2604-20261203-062727
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 工具
+        run: |
+          set -e
+          command -v simg2img >/dev/null || sudo apt-get install -y --no-install-recommends android-sdk-libsparse-utils
+          command -v zstd >/dev/null || sudo apt-get install -y --no-install-recommends zstd
+          command -v jq >/dev/null || sudo apt-get install -y --no-install-recommends jq
+
+      - name: 参考镜像
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'caihong-ubuntu26-rootfs.ext4.sparse.img.zst.part-*' --dir dl
+          cat dl/*.part-* | zstd -dcq -T0 > ref.sparse.img
+          rm -rf dl
+          simg2img ref.sparse.img ref.raw
+          rm -f ref.sparse.img
+          ls -lh ref.raw
+
+      - name: 新镜像（最近一次 p1-pack 的产物）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=p1-image&per_page=100" > /tmp/arts.json
+          RID="$(jq -r '[ .artifacts[] | select(.expired == false) ] | sort_by(.created_at) | reverse | .[0].workflow_run.id // ""' /tmp/arts.json)"
+          [ -n "$RID" ] || { echo "::error::没有可用的 p1-image artifact（先跑 p1-pack）"; exit 1; }
+          echo "新镜像来自 run: $RID"
+          gh run download "$RID" -n p1-image -D new
+          IMG="$(find new -name '*.sparse.img' | head -1)"
+          [ -n "$IMG" ] || { echo "::error::artifact 里没找到 sparse.img"; exit 1; }
+          ls -lh "$IMG"
+          simg2img "$IMG" new.raw
+          rm -rf new
+
+      - name: 逐文件清单
+        run: |
+          set -e
+          dump() {
+            local img="$1" out="$2" mnt="/mnt/$3"
+            sudo mkdir -p "$mnt"
+            sudo mount -o loop,ro "$img" "$mnt"
+            ( cd "$mnt" && sudo find . -xdev -printf '%P\t%y\t%m\t%s\n' ) \
+              | grep -vE '^(var/log/|var/cache|var/lib/apt|var/lib/dpkg|var/lib/systemd/random-seed|tmp/|run/|proc/|sys/|etc/machine-id|etc/ssh/ssh_host_|etc/resolv.conf|home/[^/]+/\.cache|var/lib/NetworkManager|var/lib/chrony|etc/ld.so.cache|var/cache/ldconfig)' \
+              | sort > "$out" || true
+            sudo umount "$mnt"
+            echo "$out: $(wc -l < "$out") 条"
+          }
+          dump ref.raw ref.list ref
+          dump new.raw new.list new
+          sudo rm -f ref.raw new.raw
+
+      - name: 比对
+        run: |
+          set +e
+          {
+            echo "==== 总量 ===="
+            echo "参考: $(wc -l < ref.list) 条"
+            echo "新  : $(wc -l < new.list) 条"
+            echo
+            echo "==== 只在参考镜像里（deb 版缺的）按一级目录统计 ===="
+            comm -23 ref.list new.list | cut -f1 | cut -d/ -f1 | sort | uniq -c | sort -rn | head -25
+            echo
+            echo "==== 只在新镜像里（deb 版多的）按一级目录统计 ===="
+            comm -13 ref.list new.list | cut -f1 | cut -d/ -f1 | sort | uniq -c | sort -rn | head -25
+            echo
+            echo "==== 明细（前 200 行，< 只在参考，> 只在新） ===="
+            diff ref.list new.list | head -200
+          } > compare.txt 2>&1
+          head -80 compare.txt
+
+      - name: 上传
+        uses: actions/upload-artifact@v4
+        with:
+          name: p1-compare
+          path: |
+            compare.txt
+            ref.list
+            new.list
+          retention-days: 30
+
+      - name: 摘要
+        if: always()
+        run: |
+          {
+            echo "### P1.5 文件级对比（线上镜像 vs deb 装配镜像）"
+            echo '```'
+            head -60 compare.txt 2>/dev/null || echo "没有 compare.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
