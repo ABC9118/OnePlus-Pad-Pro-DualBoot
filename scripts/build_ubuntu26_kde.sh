@@ -124,6 +124,14 @@ APT_UPDATE_NEW = "\n".join([
     "    done",
 ])
 
+# --- Wi-Fi 监管域：US 的 6 GHz 整段是 PASSIVE-SCAN，ath12k 开机首次扫描要逐个
+# 信道静听 beacon（实测 13.5 s，CN 域同样一次扫描 0.8 s）。设备在国内，6 GHz 本来
+# 没有牌照，落 CN 既不损失能力也不再白白等那十几秒。
+REGDOM_MODPROBE_OLD = "options cfg80211 ieee80211_regdom=US"
+REGDOM_MODPROBE_NEW = "options cfg80211 ieee80211_regdom=CN"
+REGDOM_COUNTRY_OLD = 'COUNTRY="${CAIHONG_WIFI_COUNTRY:-US}"'
+REGDOM_COUNTRY_NEW = 'COUNTRY="${CAIHONG_WIFI_COUNTRY:-CN}"'
+
 RULES_BUILD = [
     # --- apt 源：noble -> resolute（四个 suite 均已确认存在）---
     ("Suites: noble noble-updates noble-backports noble-security",
@@ -162,6 +170,9 @@ RULES_BUILD = [
     ("Ubuntu 24.04.5 ARM64", "Ubuntu 26.04.1 ARM64", 2),
     ("KDE Plasma 5.27 Wayland, SDDM", "KDE Plasma 6 Wayland, SDDM", 1),
     ("for Plasma 5.27 Wayland", "for Plasma 6 Wayland", 1),
+    # --- Wi-Fi 监管域 US -> CN（见上方 REGDOM_* 注释）---
+    (REGDOM_MODPROBE_OLD, REGDOM_MODPROBE_NEW, 1),
+    (REGDOM_COUNTRY_OLD, REGDOM_COUNTRY_NEW, 1),
     # --- apt：镜像同步导致的 update 失败，退避重试 ---
     (APT_UPDATE_OLD, APT_UPDATE_NEW, 1),
     # --- apt：security 索引指向已撤包的版本时，install 会 404，刷新重装 ---
@@ -178,6 +189,8 @@ RULES_VERIFY = [
     ("plasmawayland.desktop", "plasma.desktop", 1),
     ("KDE Plasma 5.27 Wayland", "KDE Plasma 6 Wayland", 1),
     ("Ubuntu 24.04 Rootfs", "Ubuntu 26.04 Rootfs", 1),
+    # 断言里写死了 US，不改就会在 CI 报"regdom 未持久化"
+    ("ieee80211_regdom=US", "ieee80211_regdom=CN", 1),
 ]
 
 RULES_PACK = [
@@ -194,7 +207,7 @@ PY
     rc=0
     # 该消失的必须消失。注意 caihong-libcamera-ubuntu24-arm64.tar.gz 这类是上游
     # 固定资产名（24.04 编好的二进制，故意复用），不在检查范围内。
-    gone='plasmawayland\.desktop|org\.kde\.plasma\.keyboard\.desktop|mesa-va-drivers|libkf5screen-bin|libqt6widgets6t64|libqt6openglwidgets6t64|Suites: noble|ubuntu24_kde_raw|ubuntu24-kde|caihong-ubuntu24-rootfs'
+    gone='plasmawayland\.desktop|regdom=US|org\.kde\.plasma\.keyboard\.desktop|mesa-va-drivers|libkf5screen-bin|libqt6widgets6t64|libqt6openglwidgets6t64|Suites: noble|ubuntu24_kde_raw|ubuntu24-kde|caihong-ubuntu24-rootfs'
     if grep -nE "$gone" "$BUILD" "$VERIFY" "$PACK"; then
         echo "[profile] !! 仍有 24.04 残留"
         rc=1
@@ -203,10 +216,11 @@ PY
     for pat in 'Suites: resolute' 'plasma-session-wayland' 'maliit-keyboard' \
                'Session=plasma.desktop' \
                'aarch64-linux-gnu/qt6/plugins/powerdevil' 'QSG_RHI_BACKEND=opengl' \
+               'ieee80211_regdom=CN' \
                'zh_CN.UTF-8 UTF-8' '_caihong_apt_install'; do
         grep -qF "$pat" "$BUILD" || { echo "[profile] !! 构建脚本缺少 $pat"; rc=1; }
     done
-    for pat in 'plasma.desktop' '/usr/bin/maliit-keyboard' \
+    for pat in 'plasma.desktop' 'ieee80211_regdom=CN' '/usr/bin/maliit-keyboard' \
                'ubuntu26_kde_raw.img' 'caihong-ubuntu26-rootfs.ext4.sparse.img'; do
         grep -qF "$pat" "$VERIFY" || { echo "[profile] !! verify 脚本缺少 $pat"; rc=1; }
     done
