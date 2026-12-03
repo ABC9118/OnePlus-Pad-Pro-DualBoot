@@ -88,7 +88,7 @@ jobs:
         run: |
           cd kernel/linux
           CFG=""
-          for p in ../config/caihong-known-good.txt ../../caihong-known-good.txt; do
+          for p in ../config/caihong-known-good.txt ../../caihong-known-good.txt ../configs/caihong_defconfig.snapshot ../../kernel/configs/caihong_defconfig.snapshot; do
             if [ -f "$p" ]; then CFG="$p"; break; fi
           done
           if [ -n "$CFG" ]; then
@@ -98,7 +98,7 @@ jobs:
             diff -u "$CFG" .config > ../config-diff.txt || true
             echo "=== 配置差异行数 ==="; wc -l < ../config-diff.txt
           else
-            echo "::warning::仓内没有 caihong-known-good.txt，退回树内 caihong_defconfig"
+            echo "::warning::仓内没有 caihong_defconfig.snapshot / caihong-known-good.txt，退回树内 caihong_defconfig"
             make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- caihong_defconfig
           fi
 
