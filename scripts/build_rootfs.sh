@@ -871,11 +871,12 @@ chroot "$ROOTFS" systemctl enable \
 
 chroot "$ROOTFS" systemctl set-default graphical.target
 
-# Mask services that cause boot delays or suspend issues on tablet
+# Mask only the wait-online units (boot delay).
+# sleep/suspend/hibernate 的 mask 改由 caihong-kde / caihong-gnome 包管：
+# KDE 镜像要 mask（KDE 不靠 sleep 熄屏），GNOME 镜像必须 unmask。
 chroot "$ROOTFS" systemctl mask \
     systemd-networkd-wait-online.service \
-    NetworkManager-wait-online.service \
-    sleep.target suspend.target hibernate.target hybrid-sleep.target
+    NetworkManager-wait-online.service
 
 # Run depmod for installed kernel release
 for kver in $(ls "$ROOTFS/usr/lib/modules"); do

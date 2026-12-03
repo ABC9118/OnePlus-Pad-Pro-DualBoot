@@ -432,12 +432,26 @@ import struct
 import time
 
 BACKLIGHT = "/sys/class/backlight/ktz8866-backlight"
+CONF = "/etc/caihong/powerkey.conf"
 STATE = "/run/caihong-powerkey.brightness"
 EV_KEY = 0x01
 KEY_POWER = 116
 FMT = "llHHi"
 SIZE = struct.calcsize(FMT)
 SHORT_PRESS_MAX = 1.5   # 秒；超过就认为用户在长按，交给 PMIC
+
+
+def powerkey_mode():
+    """backlight = 拦短按切背光；off = 完全不拦，交给 logind/PMIC 走关机。"""
+    try:
+        with open(CONF, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if line.startswith("mode="):
+                    return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return "backlight"
 
 
 def find_device():
@@ -514,9 +528,22 @@ def main():
 
 
 if __name__ == "__main__":
+    m = powerkey_mode()
+    if m != "backlight":
+        print(f"caihong-powerkey: mode={m}, 不接管电源键", flush=True)
+        raise SystemExit(0)
     main()
 PYEOF
 chmod 0755 "$ROOTFS/usr/local/bin/caihong-powerkey.py"
+
+mkdir -p "$ROOTFS/etc/caihong"
+# 电源键策略：KDE 写 backlight，GNOME 写 off（各自的 DEBIAN/postinst 负责）
+cat << 'EOF' > "$ROOTFS/etc/caihong/powerkey.conf"
+# backlight = 短按切背光（KDE 口径）
+# off       = 服务不接管，电源键交回 logind / PMIC（GNOME 口径）
+mode=backlight
+EOF
+chmod 0644 "$ROOTFS/etc/caihong/powerkey.conf"
 
 cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-powerkey.service"
 [Unit]
@@ -526,7 +553,7 @@ After=multi-user.target
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/caihong-powerkey.py
-Restart=always
+Restart=on-failure
 RestartSec=2
 
 [Install]
@@ -703,6 +730,7 @@ NoDisplay=true
 X-KDE-autostart-after=panel
 X-KDE-autostart-phase=2
 X-KDE-StartupNotify=false
+OnlyShowIn=KDE;
 EOF
 chmod 0644 "$ROOTFS/etc/xdg/autostart/caihong-fcitx5.desktop"
 
