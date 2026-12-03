@@ -431,15 +431,8 @@ EOF
 
 # 1b) Linear 8-bit display workarounds (avoid AR30/UBWC text corruption & WebKit DMABUF flicker) + native Wayland IME
 mkdir -p "$ROOTFS/etc/environment.d" "$UBU_CONFIG/environment.d" "$UBU_CONFIG/plasma-workspace/env" "$ROOTFS/etc/systemd/user/plasma-workspace-wayland.target.wants" "$ROOTFS/etc/systemd/user/graphical-session.target.wants"
-cat << 'EOF' > "$ROOTFS/etc/environment.d/90-caihong-display.conf"
-KWIN_DRM_PREFER_COLOR_DEPTH=24
-FD_MESA_DEBUG=noubwc
-# KWin 6 改走 QRHI 渲染，freedreno 上 Vulkan 后端不稳，强制 OpenGL
-QSG_RHI_BACKEND=opengl
-ELECTRON_OZONE_PLATFORM_HINT=auto
-WEBKIT_DISABLE_DMABUF_RENDERER=1
-QT_QPA_PLATFORM=wayland;xcb
-EOF
+# 系统级环境变量已搬进 deb：caihong-platform 出 80-caihong-common.conf，
+# caihong-kde 出 90-caihong-display.conf（进程内再写一份会和包的文件打架）。
 cat << 'EOF' > "$UBU_CONFIG/environment.d/10-fcitx5.conf"
 QT_IM_MODULE=fcitx
 GTK_IM_MODULE=fcitx
@@ -490,7 +483,7 @@ LANG=zh_CN.UTF-8
 [Translations]
 LANGUAGE=zh_CN:zh
 EOF
-chmod 0644 "$ROOTFS/etc/environment.d/90-caihong-display.conf" "$UBU_CONFIG/environment.d/10-fcitx5.conf" "$UBU_CONFIG/plasma-workspace/env/fcitx5.sh"
+chmod 0644 "$UBU_CONFIG/environment.d/10-fcitx5.conf" "$UBU_CONFIG/plasma-workspace/env/fcitx5.sh"
 
 for flags_file in chrome-flags.conf code-flags.conf electron-flags.conf antigravity-flags.conf; do
     cat << 'EOF' > "$UBU_CONFIG/$flags_file"
