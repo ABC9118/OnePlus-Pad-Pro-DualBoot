@@ -27,6 +27,14 @@ on:
           - 'all'
           - 'kernel'
           - 'rootfs'
+      rootfs_engine:
+        description: 'rootfs 装配方式：legacy=旧单体脚本（默认，发布路径不变）；deb=dpkg 装配版 scripts/build_rootfs.sh'
+        type: choice
+        required: true
+        default: 'legacy'
+        options:
+          - 'legacy'
+          - 'deb'
       kernel_mode:
         description: 'build=重新编内核；reuse=复用已有的 kernel artifact（build_target=all/rootfs 时生效）'
         type: choice
@@ -83,7 +91,7 @@ jobs:
     name: Build kernel and boot image
     # 内核与发行版无关（24.04 / 26.04 共用同一份 kernel-output），所以目标决定要不要编：
     #   kernel → 无条件编；all → 只有 kernel_mode=build 才编；rootfs → 整段跳过
-    if: inputs.build_target == 'kernel' || (inputs.build_target != 'rootfs' && inputs.kernel_mode != 'reuse')
+    if: inputs.rootfs_engine != 'deb' && (inputs.build_target == 'kernel' || (inputs.build_target != 'rootfs' && inputs.kernel_mode != 'reuse'))
     # 同分支上「只编内核」和「全量构建」撞车时排队，别白烧一次二十分钟编译
     concurrency:
       group: caihong-kernel-${{ github.ref }}
@@ -255,6 +263,7 @@ jobs:
             echo "| 产物 | \`$SPARSE_IMG\` |"
             echo "| 构建目标 | \`${{ inputs.build_target || 'all' }}\` |"
             echo "| 内核来源 | \`${{ inputs.kernel_mode || 'build' }}\` |"
+            echo "| rootfs 装配 | \`${{ inputs.rootfs_engine || 'legacy' }}\` |"
             if [ -n "${IN_USER_PW}${IN_ROOT_PW}" ]; then
               echo "| 账号密码 | 已按输入自定义 |"
             else
@@ -304,7 +313,7 @@ jobs:
       - name: Resolve kernel artifact source
         id: ksrc
         # kernel job 实际没跑（reuse 或只打 rootfs）才需要去历史 run 里找产物
-        if: needs.kernel.result == 'skipped'
+        if: needs.kernel.result == 'skipped' && inputs.rootfs_engine != 'deb'
         env:
           GH_TOKEN: ${{ github.token }}
           EXPLICIT_RUN_ID: ${{ inputs.kernel_run_id }}
@@ -360,7 +369,7 @@ jobs:
 
       # 从选中的历史 run 取内核（省掉 20+ 分钟重编）
       - uses: actions/download-artifact@v4
-        if: needs.kernel.result == 'skipped'
+        if: needs.kernel.result == 'skipped' && inputs.rootfs_engine != 'deb'
         with:
           name: kernel-output
           path: artifact
@@ -370,6 +379,7 @@ jobs:
       # 顺序要紧：先放自编的 boot 镜像，再下上游资产，
       # download_assets.py 遇到已存在且 >1MB 的文件会跳过，不会覆盖
       - name: Stage kernel artifacts
+        if: inputs.rootfs_engine != 'deb'
         run: |
           set -euo pipefail
           mkdir -p deploy/boot
@@ -385,6 +395,7 @@ jobs:
         run: python3 scripts/download_assets.py
 
       - name: Download Arch reference rootfs
+        if: inputs.rootfs_engine != 'deb'
         run: |
           set -euo pipefail
           sudo -E bash scripts/download_arch_rootfs.sh
@@ -409,17 +420,50 @@ jobs:
           echo "基础 tarball \`$BASE\`" >> "$GITHUB_STEP_SUMMARY"
           ls -lh "deploy/rootfs/$BASE"
 
+      - name: Fetch caihong debs
+        if: inputs.rootfs_engine == 'deb'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # 取最近一次 p1-debs 产出的 caihong-debs（优先同分支），deb 模式不再自己编包
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=caihong-debs&per_page=100" > /tmp/arts.json
+          export BR="$GITHUB_REF_NAME"
+          RID="$(jq -r '
+            [ .artifacts[] | select(.expired == false) ]
+            | sort_by(.created_at) | reverse
+            | ([ .[] | select(.workflow_run.head_branch == env.BR) ][0] // .[0])
+            | if . == null then "" else .workflow_run.id end
+          ' /tmp/arts.json)"
+          [ -n "$RID" ] || { echo "::error::没有未过期的 caihong-debs artifact，先跑一次 p1-debs"; exit 1; }
+          gh run download "$RID" -n caihong-debs -D dist
+          echo "deb 来源 run: $RID，共 $(ls -1 dist | wc -l) 个包"
+          {
+            echo "### rootfs 装配方式"
+            echo
+            echo "\`deb\`（dpkg 装配，包来自 run \`$RID\`，共 $(ls -1 dist | wc -l) 个）"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build KDE Plasma rootfs
         run: |
           set -o pipefail
-          sudo -E ARCH_RAW=/var/cache/arch.raw.img \
-            BASE_TARBALL="$BASE_TARBALL" \
-            PLATFORM_TAR="$PWD/deploy/boot/caihong-platform-assets.tar.zst" \
-            bash scripts/build_ubuntu_kde.sh "$UBUNTU_VER" 2>&1 \
-            | tee "$RUNNER_TEMP/rootfs-build.log"
+          if [ "${{ inputs.rootfs_engine }}" = "deb" ]; then
+            # 内核模块/固件/传感器/相机/VA-API 全部由 dist/*.deb 提供，不需要 Arch 参考镜像，
+            # 也不需要在构建后替换模块树（caihong-kernel 已把 vermagic 钉死）
+            sudo -E BASE_TARBALL="$BASE_TARBALL" DEB_DIR="$PWD/dist" \
+              bash scripts/build_rootfs.sh 2>&1 | tee "$RUNNER_TEMP/rootfs-build.log"
+          else
+            sudo -E ARCH_RAW=/var/cache/arch.raw.img \
+              BASE_TARBALL="$BASE_TARBALL" \
+              PLATFORM_TAR="$PWD/deploy/boot/caihong-platform-assets.tar.zst" \
+              bash scripts/build_ubuntu_kde.sh "$UBUNTU_VER" 2>&1 \
+              | tee "$RUNNER_TEMP/rootfs-build.log"
+          fi
 
       # 上面那步会把 Arch 参考镜像里的同名内核模块带进来，必须换成这次编的
+      # （deb 模式没有这一步：模块树由 caihong-kernel 包提供，vermagic 钉死）
       - name: Swap in freshly built kernel modules
+        if: inputs.rootfs_engine != 'deb'
         run: |
           set -euo pipefail
           sudo rm -rf /var/cache/ubuntu_kde_build/usr/lib/modules/*
@@ -451,8 +495,12 @@ jobs:
       - name: Repack and verify rootfs
         run: |
           set -o pipefail
-          sudo -E ARCH_RAW=/var/cache/arch.raw.img \
-            bash scripts/fast_pack_and_verify.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
+          if [ "${{ inputs.rootfs_engine }}" = "deb" ]; then
+            sudo -E bash scripts/pack_rootfs.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
+          else
+            sudo -E ARCH_RAW=/var/cache/arch.raw.img \
+              bash scripts/fast_pack_and_verify.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
+          fi
 
       - name: Compress and split release assets
         run: |
