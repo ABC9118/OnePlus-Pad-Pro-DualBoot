@@ -446,7 +446,8 @@ def main():
         try:
             fcntl.ioctl(fd, RTC_SET_TIME, buf)
         except OSError as exc:
-            # 驱动没实现 set_time 之类的情况，别把 unit 推成 failed，留一行日志就走。
+            # 真机上遇到过两种：EINVAL（字段越界）和 ENODEV（这个 RTC 没暴露 set_time）。
+            # 无论哪种都不该把 unit 推成 failed，留一行日志就走。
             print(f"caihong-rtc-write: 写 RTC 失败（{exc}），跳过", file=sys.stderr)
             return 0
         back = struct.unpack(RTC_TIME_FMT, fcntl.ioctl(fd, RTC_GET_TIME, b"\0" * 36))
