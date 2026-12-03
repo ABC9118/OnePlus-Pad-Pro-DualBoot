@@ -1,14 +1,16 @@
 name: p1-compare
 
-# P1.5 最后一项验收：文件级对比「deb 装配出来的镜像」与「线上正在跑的镜像」。
+# P1.5 验收：文件级对比「deb 装配出来的镜像」与「线上正在跑的镜像」。
 # dpkg -l 一致只能说明包一致；包里的文件有没有少、镜像脚本手工补的东西有没有丢，
 # 只有把两张镜像都挂起来逐文件比才知道。
 #
-# 做法：两边都 相对路径 + 类型 + 权限 + 大小 列表，剔除易变路径后 diff。
-# 输出：只在新 / 只在参考 的数量与按一级目录分布，另附前 200 行明细。
+# 触发：p1-pack 成功之后自动跑（这样每次重打镜像都会自动验收），也可手动 dispatch。
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: [p1-pack]
+    types: [completed]
   push:
     branches: [feat/deb-packaging]
     paths:
@@ -27,6 +29,7 @@ env:
 
 jobs:
   compare:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     steps:
@@ -76,8 +79,8 @@ jobs:
             sudo mkdir -p "$mnt"
             sudo mount -o loop,ro "$img" "$mnt"
             ( cd "$mnt" && sudo find . -xdev -printf '%P\t%y\t%m\t%s\n' ) \
-              | grep -vE '^(var/log/|var/cache|var/lib/apt|var/lib/dpkg|var/lib/systemd/random-seed|tmp/|run/|proc/|sys/|etc/machine-id|etc/ssh/ssh_host_|etc/resolv.conf|home/[^/]+/\.cache|var/lib/NetworkManager|var/lib/chrony|etc/ld.so.cache|var/cache/ldconfig)' \
-              | sort > "$out" || true
+              | grep -vE '^(var/log/|var/cache|var/lib/apt|var/lib/dpkg|var/lib/systemd/random-seed|tmp/|run/|proc/|sys/|etc/machine-id|etc/ssh/ssh_host_|etc/resolv.conf|home/[^/]+/\.cache|var/lib/NetworkManager|var/lib/chrony|etc/ld.so.cache)' \
+              | LC_ALL=C sort > "$out" || true
             sudo umount "$mnt"
             echo "$out: $(wc -l < "$out") 条"
           }
@@ -94,15 +97,22 @@ jobs:
             echo "新  : $(wc -l < new.list) 条"
             echo
             echo "==== 只在参考镜像里（deb 版缺的）按一级目录统计 ===="
-            comm -23 ref.list new.list | cut -f1 | cut -d/ -f1 | sort | uniq -c | sort -rn | head -25
+            LC_ALL=C comm -23 ref.list new.list | cut -f1 | cut -d/ -f1 | LC_ALL=C sort | uniq -c | LC_ALL=C sort -rn | head -25
             echo
             echo "==== 只在新镜像里（deb 版多的）按一级目录统计 ===="
-            comm -13 ref.list new.list | cut -f1 | cut -d/ -f1 | sort | uniq -c | sort -rn | head -25
+            LC_ALL=C comm -13 ref.list new.list | cut -f1 | cut -d/ -f1 | LC_ALL=C sort | uniq -c | LC_ALL=C sort -rn | head -25
+            echo
+            echo "==== 重点路径核对 ===="
+            for p in /etc/bluetooth/main.conf /usr/share/alsa/ucm2/conf.d/sm8650/SM8650-MTP.conf; do
+              echo "--- $p"
+              grep -F "${p#/}" ref.list | sed 's/^/  ref: /'
+              grep -F "${p#/}" new.list | sed 's/^/  new: /'
+            done
             echo
             echo "==== 明细（前 200 行，< 只在参考，> 只在新） ===="
-            diff ref.list new.list | head -200
+            LC_ALL=C diff ref.list new.list | head -200
           } > compare.txt 2>&1
-          head -80 compare.txt
+          head -60 compare.txt
 
       - name: 上传
         uses: actions/upload-artifact@v4
@@ -120,6 +130,6 @@ jobs:
           {
             echo "### P1.5 文件级对比（线上镜像 vs deb 装配镜像）"
             echo '```'
-            head -60 compare.txt 2>/dev/null || echo "没有 compare.txt"
+            head -40 compare.txt 2>/dev/null || echo "没有 compare.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
