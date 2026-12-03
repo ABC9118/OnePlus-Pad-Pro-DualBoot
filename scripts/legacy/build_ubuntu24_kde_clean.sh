@@ -9,7 +9,7 @@ echo " Building Clean Pure KDE Plasma Ubuntu 24.04 Rootfs for Caihong"
 echo "===================================================================="
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORKSPACE="${WORKSPACE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+WORKSPACE="${WORKSPACE:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 BASE_TARBALL="${BASE_TARBALL:-$WORKSPACE/deploy/rootfs/ubuntu-base-24.04.5-base-arm64.tar.gz}"
 MODULES_PKG="${MODULES_PKG:-$WORKSPACE/deploy/boot/linux-caihong-modules.pkg.tar.zst}"
 PLATFORM_TAR="${PLATFORM_TAR:-$WORKSPACE/deploy/boot/caihong-platform-assets.tar.zst}"
@@ -1083,7 +1083,6 @@ mkfs.ext4 -q -F -L linux -m 0 \
 
 e2fsck -fy "$RAW_IMG" || true
 img2simg "$RAW_IMG" "$SPARSE_IMG"
-python3 "$WORKSPACE/scripts/fix_sparse_zero_metadata.py" "$RAW_IMG" "$SPARSE_IMG"
 sync
 
 echo "[10/10] Build Complete!"

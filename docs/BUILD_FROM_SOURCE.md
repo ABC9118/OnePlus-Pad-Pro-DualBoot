@@ -35,12 +35,12 @@ sudo apt-get install -y \
    + 上游平台资源 (caihong-platform-assets.tar.zst / caihong-linux-rootfs)
    + 参考 Arch RootFS (arch.raw.img 中的硬件 daemon/固件/校准数据)
    + 仓库扩展包 (deploy/packages/* + scripts/rootfs_overlay/*)
-   ──▶ [build_ubuntu24_kde_clean.sh] ──▶ /var/cache/ubuntu_kde_build (RootFS) + caihong-ubuntu24-rootfs.ext4.sparse.img
+   ──▶ [legacy/build_ubuntu24_kde_clean.sh] ──▶ /var/cache/ubuntu_kde_build (RootFS) + caihong-ubuntu24-rootfs.ext4.sparse.img
 
 3. 后续只改内核或模块时，无需重跑耗时的 apt 安装：
    ──▶ [verify_and_sync_kernel.sh] 同步新模块到 /var/cache/ubuntu_kde_build
-   ──▶ [fast_pack_and_verify.sh]   快速重新打包并校验 sparse 镜像
-   ──▶ [verify_ubuntu_kde_rootfs.sh] 全项体检
+   ──▶ [legacy/fast_pack_and_verify.sh]   快速重新打包并校验 sparse 镜像
+   ──▶ [legacy/verify_ubuntu_kde_rootfs.sh] 全项体检
 ```
 
 ---
@@ -71,7 +71,7 @@ python3 scripts/download_assets.py
 python3 scripts/find_ubuntu.py
 ```
 
-同时需要准备一份上游已提取好硬件底层文件的 **Arch Linux ARM 参考镜像 `arch.raw.img`**（`build_ubuntu24_kde_clean.sh` 会从中只读提取 `caihong-adbd`、`caihong-npu`、`libQnnHtp`、`/var/lib/caihong-ssc` 传感器配置与高通固件/服务模板）：
+同时需要准备一份上游已提取好硬件底层文件的 **Arch Linux ARM 参考镜像 `arch.raw.img`**（`scripts/legacy/build_ubuntu24_kde_clean.sh` 会从中只读提取 `caihong-adbd`、`caihong-npu`、`libQnnHtp`、`/var/lib/caihong-ssc` 传感器配置与高通固件/服务模板）：
 
 ```bash
 # 下载上游 Arch sparse 分片并合并解压为稀疏镜像（默认落盘到 /var/cache/arch_rootfs/）
@@ -110,16 +110,16 @@ bash scripts/build_kernel_snapd.sh
 # 1) 首次全量构建 RootFS（若 ADB 公钥不在 $HOME/.android/adbkey.pub，可通过 ADB_PUBKEY 指定）
 sudo ARCH_RAW=/var/cache/arch.raw.img \
      ADB_PUBKEY=/mnt/c/Users/<你的用户名>/.android/adbkey.pub \
-     bash scripts/build_ubuntu24_kde_clean.sh
+     bash scripts/legacy/build_ubuntu24_kde_clean.sh
 
 # 2) 将第二阶段编译的含补丁内核模块 (/var/cache/caihong_kernel_build/modules-current) 同步到 RootFS 缓存
 sudo bash scripts/verify_and_sync_kernel.sh
 
 # 3) 增量打包 RootFS 为 sparse 镜像并通过 verify_ubuntu_kde_rootfs.sh 全项校验
-sudo ARCH_RAW=/var/cache/arch.raw.img bash scripts/fast_pack_and_verify.sh
+sudo ARCH_RAW=/var/cache/arch.raw.img bash scripts/legacy/fast_pack_and_verify.sh
 ```
 
-`build_ubuntu24_kde_clean.sh` 内部共分 10 步，关键处理包括：
+`scripts/legacy/build_ubuntu24_kde_clean.sh` 内部共分 10 步，关键处理包括：
 - **基础与桌面环境**：解压 `ubuntu-base-24.04.5-base-arm64.tar.gz`，配置清华/阿里云 `ubuntu-ports` 软件源，安装纯净 KDE Plasma 5.27 Wayland（`kwin-wayland`、`sddm`、`maliit-keyboard`、`fcitx5`、`fcitx5-chinese-addons`、`pipewire`、`network-manager`、`bluez` 等）。
 - **移植并适配高通/一加平台服务**：
   - 注入 `/var/lib/caihong-ssc`（防止 `hexagonrpcd`/ADSP 崩溃）及 `qcom_drv_video.so`（Iris VA-API）。
@@ -137,10 +137,10 @@ sudo ARCH_RAW=/var/cache/arch.raw.img bash scripts/fast_pack_and_verify.sh
 如只调整了系统脚本或叠加层配置（`/var/cache/ubuntu_kde_build` 已存在），无需重新 `apt-get install`，直接运行：
 
 ```bash
-sudo ARCH_RAW=/var/cache/arch.raw.img bash scripts/fast_pack_and_verify.sh
+sudo ARCH_RAW=/var/cache/arch.raw.img bash scripts/legacy/fast_pack_and_verify.sh
 ```
 
-它会同步最新覆盖文件、打包 raw/sparse 镜像并自动调用 `scripts/verify_ubuntu_kde_rootfs.sh` 检查所有服务、依赖库、`ldd`、CRLF 行尾和 sparse 元数据块完整性。
+它会同步最新覆盖文件、打包 raw/sparse 镜像并自动调用 `scripts/legacy/verify_ubuntu_kde_rootfs.sh` 检查所有服务、依赖库、`ldd`、CRLF 行尾和 sparse 元数据块完整性。
 
 ---
 

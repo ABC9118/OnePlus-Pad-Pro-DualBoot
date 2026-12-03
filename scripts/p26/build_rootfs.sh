@@ -9,7 +9,7 @@ echo " Building Clean Pure KDE Plasma Ubuntu 26.04 Rootfs for Caihong"
 echo "===================================================================="
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORKSPACE="${WORKSPACE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+WORKSPACE="${WORKSPACE:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 BASE_TARBALL="${BASE_TARBALL:-$WORKSPACE/deploy/rootfs/ubuntu-base-26.04.1-base-arm64.tar.gz}"
 MODULES_PKG="${MODULES_PKG:-$WORKSPACE/deploy/boot/linux-caihong-modules.pkg.tar.zst}"
 PLATFORM_TAR="${PLATFORM_TAR:-$WORKSPACE/deploy/boot/caihong-platform-assets.tar.zst}"

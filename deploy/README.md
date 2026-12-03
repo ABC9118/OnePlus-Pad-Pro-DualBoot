@@ -23,7 +23,7 @@
 在执行下面的刷入命令前，请先按 [../docs/BUILD_FROM_SOURCE.md](../docs/BUILD_FROM_SOURCE.md) 构建、或从 Release 下载：
 
 * **`caihong-boot-linux.img`**：主线 Linux 7.3 内核与原生设备树镜像（由 `scripts/build_kernel_snapd.sh` 生成，刷入 `boot_b`）。
-* **`caihong-ubuntu24-rootfs.ext4.sparse.img`** 或 **`caihong-ubuntu26-rootfs.ext4.sparse.img`**：Android Sparse 格式 KDE RootFS 镜像（24.04 由 `scripts/build_ubuntu24_kde_clean.sh` 生成，26.04 由 `scripts/build_ubuntu26_kde.sh` 生成；两者统一入口是 `scripts/build_ubuntu_kde.sh <版本>`），刷入 `linux` 分区。
+* **`caihong-ubuntu24-rootfs.ext4.sparse.img`** 或 **`caihong-ubuntu26-rootfs.ext4.sparse.img`**：Android Sparse 格式 KDE RootFS 镜像（24.04 由 `scripts/legacy/build_ubuntu24_kde_clean.sh` 生成，26.04 由 `scripts/p26/build_rootfs.sh` 生成；两者统一入口是 `scripts/build_ubuntu_kde.sh <版本>`），刷入 `linux` 分区。
 * **（仅构建过程需要）**：
   * `linux-caihong-modules.pkg.tar.zst`、`caihong-platform-assets.tar.zst`（可通过 `python3 scripts/download_assets.py` 拉取）。
   * `ubuntu-base-24.04.5-base-arm64.tar.gz` 或 `ubuntu-base-26.04.1-base-arm64.tar.gz`（Canonical 官方 Base ARM64 基础包）。

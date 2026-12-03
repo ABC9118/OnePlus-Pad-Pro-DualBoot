@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOTFS="${ROOTFS:-/var/cache/ubuntu_kde_build}"
 ARCH_MNT="${ARCH_MNT:-/var/cache/arch_mnt}"
-WORKSPACE="${WORKSPACE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+WORKSPACE="${WORKSPACE:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 REPO_ARCH="${REPO_ARCH:-$WORKSPACE/caihong-linux-rootfs/rootfs/archlinuxarm}"
 RAW_IMG="${RAW_IMG:-/var/cache/ubuntu24_kde_raw.img}"
 SPARSE_LOCAL="${SPARSE_LOCAL:-/var/cache/caihong-ubuntu24-kde.ext4.sparse.img}"
@@ -507,9 +507,9 @@ echo "[4/5] Copying verified sparse image to Windows output path..."
 cp -f "$SPARSE_LOCAL" "$SPARSE_OUT"
 
 echo "[5/5] Running full verification..."
-sed -i 's/\r$//' "$WORKSPACE/scripts/verify_ubuntu_kde_rootfs.sh"
+sed -i 's/\r$//' "$WORKSPACE/scripts/legacy/verify_ubuntu_kde_rootfs.sh"
 # 必须盯刚产出的那个文件：profile 里的 SPARSE_IMG 是裸名，从仓库根解析会命中
 # build 阶段留在 CWD 的同名中间镜像（块布局不同），报出来的错会完全指向错的方向。
 export SPARSE_IMG="$SPARSE_OUT"
 echo "verify target: $SPARSE_IMG"
-bash "$WORKSPACE/scripts/verify_ubuntu_kde_rootfs.sh"
+bash "$WORKSPACE/scripts/legacy/verify_ubuntu_kde_rootfs.sh"

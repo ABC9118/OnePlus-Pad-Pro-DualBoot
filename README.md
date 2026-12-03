@@ -77,12 +77,11 @@ flowchart LR
     ├── build_kernel_snapd.sh          # 应用仓库补丁、编译内核并输出 deploy/boot/caihong-boot-linux.img
     ├── verify_and_sync_kernel.sh      # 校验新编译 boot 镜像并同步模块至 RootFS 缓存
     ├── build_ubuntu_kde.sh            # RootFS 构建总入口：bash scripts/build_ubuntu_kde.sh <24.04|26.04>
-    ├── build_ubuntu24_kde_clean.sh    # 从零构建纯净 Ubuntu 24.04 KDE Plasma 5.27 Wayland 镜像
-    ├── build_ubuntu26_kde.sh          # Ubuntu 26.04 入口：现场把上一行断言式改写成 resolute + Plasma 6 再构建
+    ├── p26/                           # Ubuntu 26.04 真文件（P1 落地）：build_rootfs / verify_rootfs / pack_and_verify
+    ├── legacy/                        # 已冻结的 24.04 三件（唯一真源，不再改动）
     ├── load_profile.sh                # 读取 scripts/profiles/<ver>.env，导出该版本全部常量给 CI 用
     ├── profiles/                      # 版本常量表：24.04.env（noble/Plasma 5.27）、26.04.env（resolute/Plasma 6）
-    ├── fast_pack_and_verify.sh        # 增量同步配置并快速重打包验证 RootFS 镜像
-    ├── verify_ubuntu_kde_rootfs.sh    # RootFS 完整性、CRLF 与 sparse 元数据块自检
+    ├── pack_rootfs.sh                 # 26.04 打包 + 全量校验入口（exec p26/pack_and_verify.sh）
     ├── fix_sparse_zero_metadata.py    # 修正 Android sparse ext4 元数据块（防刷机后挂载损坏）
     ├── check_boot_cfg.py              # 检查 boot 镜像内嵌 IKCFG 内核配置
     ├── check_release.py               # 查询上游 Osilvfe/caihong-linux-rootfs Release 资产

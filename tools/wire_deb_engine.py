@@ -151,7 +151,7 @@ PACK_OLD = """      - name: Repack and verify rootfs
         run: |
           set -o pipefail
           sudo -E ARCH_RAW=/var/cache/arch.raw.img \\
-            bash scripts/fast_pack_and_verify.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
+            bash scripts/legacy/fast_pack_and_verify.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
 """
 PACK_NEW = """      - name: Repack and verify rootfs
         run: |
@@ -160,7 +160,7 @@ PACK_NEW = """      - name: Repack and verify rootfs
             sudo -E bash scripts/pack_rootfs.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
           else
             sudo -E ARCH_RAW=/var/cache/arch.raw.img \\
-              bash scripts/fast_pack_and_verify.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
+              bash scripts/legacy/fast_pack_and_verify.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
           fi
 """
 
