@@ -1,0 +1,739 @@
+#!/usr/bin/env python3
+"""Caihong 控制中心 —— 充电 / 性能 / 显示 / 工具（触摸友好）.
+
+依赖: python3-pyqt6
+后端: /usr/local/bin/caihong-ctl（root 操作，经 pkexec 调用）
+
+四个板块对应原来散落的四个桌面图标：充电面板、相机、手电筒、「切到 Android」。
+整窗默认再缩 0.75（12.6" 3K 面板在 200% 系统缩放下四个板块才能一屏放下）。
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+# 必须在 import QtWidgets 之前，QApplication 起来之后再设就不生效了。
+os.environ.setdefault("QT_SCALE_FACTOR", "0.75")
+
+from PyQt6.QtCore import Qt, QTimer  # noqa: E402
+from PyQt6.QtGui import QFont, QIcon  # noqa: E402
+from PyQt6.QtWidgets import (  # noqa: E402
+    QApplication, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+    QMessageBox, QPushButton, QSlider, QTabWidget, QVBoxLayout, QWidget,
+)
+
+BACKEND = "/usr/local/bin/caihong-ctl"
+BAT = "/sys/class/power_supply/qcom-battmgr-bat"
+USB = "/sys/class/power_supply/qcom-battmgr-usb"
+CP0 = "/sys/class/power_supply/sc8547-0-6f"
+BL = "/sys/class/backlight/ktz8866-backlight"
+RTC = "/sys/class/rtc/rtc0/time"
+DIAG = ("/sys/devices/platform/pmic-glink/pmic_glink.power-supply.0/"
+        "oneplus_charge_control_status")
+FASTCHG = ("/sys/devices/platform/pmic-glink/pmic_glink.power-supply.0/"
+           "oneplus_fastchg_status")
+CAMERA = "/usr/bin/qcam"
+FLASHLIGHT = "/usr/local/bin/caihong-flashlight-toggle"
+SWITCH_DESKTOP = "/usr/share/applications/caihong-switch-to-android.desktop"
+
+QSS = """
+QTabWidget::pane { border: 1px solid palette(mid); border-radius: 14px; }
+QTabBar::tab {
+    min-width: 150px;
+    min-height: 54px;
+    font-size: 18px;
+    padding: 0 18px;
+}
+QGroupBox {
+    border: 1px solid palette(mid);
+    border-radius: 14px;
+    margin-top: 14px;
+    padding-top: 10px;
+    font-size: 15px;
+}
+QGroupBox::title { subcontrol-origin: margin; left: 16px; padding: 0 6px; }
+QPushButton {
+    border-radius: 14px;
+    border: 2px solid palette(mid);
+    background: palette(button);
+    font-size: 19px;
+    min-height: 62px;
+}
+QPushButton:hover { border-color: palette(highlight); }
+QPushButton:pressed { background: palette(midlight); }
+QPushButton:disabled { color: palette(mid); }
+QPushButton:checked {
+    background: #2e7d32;
+    border-color: #2e7d32;
+    color: white;
+}
+QPushButton#big { min-height: 84px; font-size: 21px; font-weight: 600; }
+QPushButton#apply { min-height: 54px; min-width: 132px; font-size: 17px; font-weight: 600; }
+QPushButton#tool { min-height: 96px; font-size: 19px; }
+QSlider::groove:horizontal {
+    height: 12px; border-radius: 6px; background: palette(midlight);
+}
+QSlider::sub-page:horizontal { height: 12px; border-radius: 6px; background: #2e7d32; }
+QSlider::handle:horizontal {
+    width: 34px; height: 34px; margin: -12px 0;
+    border-radius: 17px; border: 2px solid #2e7d32; background: white;
+}
+QLabel#big { font-size: 30px; font-weight: 600; }
+QLabel#state {
+    font-size: 22px; font-weight: 600;
+    border-radius: 12px; padding: 10px 14px;
+    background: palette(alternate-base);
+}
+QLabel#hint { color: palette(mid); font-size: 14px; }
+QLabel#amp { font-size: 19px; font-weight: 600; }
+QLabel#notice {
+    font-size: 15px; border-radius: 10px; padding: 10px 12px;
+    background: #4a3b00; color: #ffd54f;
+}
+"""
+
+# 状态 -> (文字, 前景色, 背景色)
+STATES = {
+    "off":    ("不在充电", "#9e9e9e", "#2a2a2a"),
+    "slow":   ("慢速充电", "#ffb74d", "#3a2c10"),
+    "vooc":   ("VOOC 快充", "#81c784", "#14351c"),
+    "pps":    ("PPS 快充", "#64b5f6", "#0f2b3d"),
+    "other":  ("其它快充", "#4db6ac", "#0e3330"),
+    "bypass": ("旁路供电", "#ba68c8", "#2e1636"),
+}
+
+PROFILES = (
+    ("power-saver", "省电", "CPU 30% / GPU 50%"),
+    ("balanced", "平衡", "CPU 60% / GPU 80%"),
+    ("performance", "性能", "满速（含 boost）"),
+)
+
+
+def read(path: str, default: str = "-") -> str:
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def num(path: str) -> int | None:
+    v = read(path)
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def active(value: str) -> str:
+    """enum 型 sysfs 读出来是 "[auto] inhibit-charge"，方括号里才是当前值。"""
+    m = re.search(r"\[([^\]]+)\]", value)
+    return m.group(1) if m else value.strip()
+
+
+def kv(text: str) -> dict[str, str]:
+    return {k: v for k, v in re.findall(r"(\w+)=([\w.-]+)", text)}
+
+
+def fmt_w(w: float) -> str:
+    return f"{w:.2f} W" if abs(w) < 10 else f"{w:.1f} W"
+
+
+def battery() -> dict[str, float]:
+    v = num(f"{BAT}/voltage_now") or 0
+    i = num(f"{BAT}/current_now") or 0
+    return {"volt": v / 1e6, "cur": i / 1e3, "watt": v * i / 1e12}
+
+
+def charger() -> dict[str, float]:
+    """USB 口读数；固件在某些 VOOC 会话里 current_now 回 0，
+    这时退到电荷泵的 VBUS/IBUS 遥测。"""
+    v = num(f"{USB}/voltage_now") or 0
+    i = num(f"{USB}/current_now") or 0
+    src = "usb"
+    if (i == 0 or v == 0) and read(f"{CP0}/voltage_now") != "-":
+        v = num(f"{CP0}/voltage_now") or v
+        i = num(f"{CP0}/current_now") or i
+        src = "cp"
+    return {"volt": v / 1e6, "cur": i / 1e3, "watt": v * i / 1e12, "src": src}
+
+
+def protocol() -> tuple[str, str]:
+    fg = kv(read(FASTCHG))
+    owner = fg.get("owner", "")
+    utype = active(read(f"{USB}/usb_type"))
+    online = read(f"{USB}/online")
+    charging = read(f"{BAT}/status") in ("Charging", "Full")
+    bypass = active(read(f"{BAT}/charge_behaviour")) == "inhibit-charge"
+
+    if bypass:
+        return "bypass", "旁路（不充电）"
+    if online != "1" or not charging:
+        return ("off", "未连接适配器") if online != "1" else ("slow", "适配器已连接但未充电")
+    if owner == "vooc":
+        return "vooc", f"VOOC（固件 owner=vooc，{utype}）"
+    if owner == "pps" or utype == "PD_PPS":
+        return "pps", f"PPS（owner={owner or 'idle'}，{utype}）"
+    watt = charger()["watt"]
+    if utype in ("PD", "PD_DRP") or watt >= 10:
+        return "other", f"PD / 高压直充（{utype}，{fmt_w(watt)}）"
+    return "slow", f"5V 常规（{utype}，{fmt_w(watt)}）"
+
+
+def run_root(*args: str) -> tuple[int, str]:
+    """经 pkexec 调后端；polkit 规则允许本地活动会话免密。"""
+    try:
+        p = subprocess.run(["pkexec", BACKEND, *args],
+                           capture_output=True, text=True, timeout=90)
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
+
+
+def warn(parent: QWidget, msg: str) -> None:
+    print(msg, file=sys.stderr)
+    QMessageBox.warning(parent, "操作失败", (msg or "未知错误").strip()[:400])
+
+
+def hint(text: str) -> QLabel:
+    lb = QLabel(text)
+    lb.setObjectName("hint")
+    lb.setWordWrap(True)
+    return lb
+
+
+class ChargeTab(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(12)
+
+        self.state = QLabel("读取中…")
+        self.state.setObjectName("state")
+        self.state.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self.state)
+
+        # 供电方式：旁路 / 快充
+        box1 = QGroupBox("供电方式")
+        g1 = QGridLayout(box1)
+        g1.setSpacing(12)
+        self.bypass = QPushButton("旁路供电：关")
+        self.bypass.setObjectName("big")
+        self.bypass.setCheckable(True)
+        self.bypass.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.bypass.clicked.connect(self.on_bypass)
+        g1.addWidget(self.bypass, 0, 0)
+
+        self.fast = QPushButton("快充")
+        self.fast.setObjectName("big")
+        self.fast.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.fast.clicked.connect(self.on_fast)
+        g1.addWidget(self.fast, 0, 1)
+
+        self.sup_hint = hint("旁路：直接由适配器供电、不给电池充电，发热明显下降。\n"
+                             "快充：自动关闭旁路，随后需要拔插一次数据线触发 VOOC/PPS 握手。")
+        g1.addWidget(self.sup_hint, 1, 0, 1, 2)
+        root.addWidget(box1)
+
+        self.notice = QLabel()
+        self.notice.setObjectName("notice")
+        self.notice.setWordWrap(True)
+        self.notice.hide()
+        root.addWidget(self.notice)
+
+        # 充电上限
+        box2 = QGroupBox("充电上限")
+        l2 = QVBoxLayout(box2)
+        l2.setSpacing(6)
+        self.limit_label = QLabel("充到 100% 停止")
+        self.limit_label.setObjectName("big")
+        self.limit_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        l2.addWidget(self.limit_label)
+
+        self.limit = QSlider(Qt.Orientation.Horizontal)
+        self.limit.setRange(50, 100)
+        self.limit.setSingleStep(5)
+        self.limit.setMinimumHeight(56)
+        self.limit.valueChanged.connect(
+            lambda v: self.limit_label.setText(f"充到 {v}% 停止"))
+        l2.addWidget(self.limit)
+
+        ticks = QHBoxLayout()
+        for text in ("50%", "60%", "70%", "80%", "90%", "100%"):
+            t = hint(text)
+            t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ticks.addWidget(t)
+        l2.addLayout(ticks)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.apply_btn = QPushButton("应用上限")
+        self.apply_btn.setObjectName("apply")
+        self.apply_btn.clicked.connect(self.on_limit)
+        row.addWidget(self.apply_btn)
+        row.addStretch(1)
+        l2.addLayout(row)
+        root.addWidget(box2)
+
+        # 当前状态：电池功率与适配器输入并排（双路）
+        box3 = QGroupBox("当前状态")
+        fs = QGridLayout(box3)
+        fs.setHorizontalSpacing(18)
+        fs.setVerticalSpacing(10)
+        self.st: dict[str, QLabel] = {}
+        rows = (("capacity", "电量"), ("bat", "电池"),
+                ("in", "适配器输入"), ("eta", "估计充满"),
+                ("protocol", "充电协议"), ("limit", "当前上限"))
+        for i, (key, label) in enumerate(rows):
+            name = hint(label + "：")
+            val = QLabel("-")
+            val.setFont(QFont(val.font().family(), 15))
+            val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            fs.addWidget(name, i // 2, (i % 2) * 2)
+            fs.addWidget(val, i // 2, (i % 2) * 2 + 1)
+            self.st[key] = val
+        root.addWidget(box3)
+
+        line = QFrame()
+        line.setFrameShape(QFrame.Shape.HLine)
+        root.addWidget(line)
+        self.diag = hint("-")
+        self.diag.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        root.addWidget(self.diag)
+        root.addStretch(1)
+
+    # ---- 读数 ----
+    def _eta(self) -> str:
+        cap = num(f"{BAT}/capacity")
+        watt = battery()["watt"]
+        if cap is None or watt <= 0.05:
+            return "—"
+        full = num(f"{BAT}/energy_full")
+        if full:
+            remain_wh = full * (100 - cap) / 100 / 1e6
+        else:
+            full_ah = num(f"{BAT}/charge_full")
+            volt = battery()["volt"] or 4.2
+            if not full_ah:
+                return "—"
+            remain_wh = full_ah * (100 - cap) / 100 / 1e6 * volt
+        minutes = remain_wh / watt * 60
+        if minutes < 1:
+            return "即将充满"
+        if minutes >= 100:
+            return f"{minutes / 60:.1f} 小时（{remain_wh:.1f} Wh ÷ {fmt_w(watt)}）"
+        return f"{minutes:.0f} 分钟（{remain_wh:.1f} Wh ÷ {fmt_w(watt)}）"
+
+    def refresh(self) -> None:
+        cap = read(f"{BAT}/capacity")
+        self.st["capacity"].setText(f"{cap}%" if cap.isdigit() else "-")
+
+        bat = battery()
+        self.st["bat"].setText(
+            f"{fmt_w(bat['watt'])}（{bat['volt']:.2f} V / {bat['cur']:.0f} mA）")
+
+        ch = charger()
+        if read(f"{USB}/online") != "1":
+            self.st["in"].setText("无适配器")
+        else:
+            tag = "" if ch["src"] == "usb" else "（泵侧遥测）"
+            self.st["in"].setText(
+                f"{fmt_w(ch['watt'])}（{ch['volt']:.2f} V / {ch['cur']:.0f} mA）{tag}")
+
+        self.st["eta"].setText(self._eta())
+
+        state, proto = protocol()
+        text, fg, bg = STATES[state]
+        self.state.setText(text)
+        self.state.setStyleSheet(
+            f"font-size: 22px; font-weight: 600; border-radius: 12px;"
+            f"padding: 10px 14px; color: {fg}; background: {bg};")
+        self.st["protocol"].setText(proto)
+
+        bypass_on = state == "bypass"
+        self.bypass.blockSignals(True)
+        self.bypass.setChecked(bypass_on)
+        self.bypass.setText("旁路供电：开" if bypass_on else "旁路供电：关")
+        self.bypass.blockSignals(False)
+
+        end = num(f"{BAT}/charge_control_end_threshold")
+        if end:
+            self.st["limit"].setText(f"{end}%")
+            self.limit.blockSignals(True)
+            self.limit.setValue(end)
+            self.limit_label.setText(f"充到 {end}% 停止")
+            self.limit.blockSignals(False)
+
+        # 旁路开着时驱动会取消 VOOC/PPS 会话，所以这里不提供"直接快充"，
+        # 只留"关旁路并快充"，避免用户以为按一下就能快充。
+        if bypass_on:
+            self.sup_hint.setStyleSheet("color:#ffb74d;font-size:15px;")
+            self.sup_hint.setText(
+                "⚠ 旁路供电中：驱动会主动取消 VOOC/PPS 会话，因此当前不支持快充。\n"
+                "要快充请点右侧「关旁路并快充」，它会先关旁路、再提示你拔插数据线。")
+            self.fast.setText("关旁路并快充")
+        else:
+            self.sup_hint.setStyleSheet("")
+            self.sup_hint.setText(
+                "旁路：直接由适配器供电、不给电池充电，发热明显下降。\n"
+                "快充：自动关闭旁路，随后需要拔插一次数据线触发 VOOC/PPS 握手。")
+            self.fast.setText("快充")
+
+        diag = read(DIAG)
+        fg_kv = kv(read(FASTCHG))
+        brief = (f"固件：inhibited={fg_kv.get('inhibited', '?')} "
+                 f"applied={fg_kv.get('applied', '?')} "
+                 f"owner={fg_kv.get('owner', '?')}")
+        if diag != "-":
+            brief += f"　·　{diag}"
+        self.diag.setText(brief[:220] + ("…" if len(brief) > 220 else ""))
+
+    # ---- 动作 ----
+    def _busy(self, btn: QPushButton, text: str) -> None:
+        btn.setProperty("_old", btn.text())
+        btn.setText(text)
+        btn.setEnabled(False)
+        QApplication.processEvents()
+
+    def _idle(self, btn: QPushButton) -> None:
+        btn.setText(btn.property("_old") or btn.text())
+        btn.setEnabled(True)
+
+    def on_bypass(self) -> None:
+        want = "on" if self.bypass.isChecked() else "off"
+        self._busy(self.bypass, "切换中…")
+        rc, out = run_root("bypass", want)
+        self._idle(self.bypass)
+        if rc != 0:
+            warn(self, out)
+            self.bypass.blockSignals(True)
+            self.bypass.setChecked(want != "on")
+            self.bypass.blockSignals(False)
+        elif want == "on":
+            self.notice.setText("已开启旁路供电：电池不再充电，VOOC/PPS 快充同时被关闭。")
+            self.notice.show()
+        self.refresh()
+
+    def on_fast(self) -> None:
+        self._busy(self.fast, "准备中…")
+        rc, out = run_root("fast")
+        self._idle(self.fast)
+        if rc != 0:
+            warn(self, out)
+            self.refresh()
+            return
+        self.notice.setText("已关闭旁路供电。请拔下数据线，等 2 秒后重新插入 —— "
+                            "VOOC/PPS 握手只在插入时触发。")
+        self.notice.show()
+        QMessageBox.information(
+            self, "需要重新插拔",
+            "旁路供电已关闭。\n\n请拔下数据线，等 2 秒后重新插入，\n"
+            "快充握手只在插拔时触发。")
+        self.refresh()
+
+    def on_limit(self) -> None:
+        self._busy(self.apply_btn, "写入中…")
+        rc, out = run_root("limit", str(self.limit.value()))
+        self._idle(self.apply_btn)
+        if rc != 0:
+            warn(self, out)
+        self.refresh()
+
+
+class PerfTab(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(14)
+
+        self.current = QLabel("当前档位：读取中…")
+        self.current.setObjectName("big")
+        self.current.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self.current)
+
+        box = QGroupBox("电源档位（power-profiles-daemon）")
+        g = QGridLayout(box)
+        g.setSpacing(12)
+        self.btns: dict[str, QPushButton] = {}
+        for i, (key, name, desc) in enumerate(PROFILES):
+            b = QPushButton(f"{name}\n{desc}")
+            b.setObjectName("big")
+            b.setCheckable(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, k=key: self.apply(k))
+            g.addWidget(b, i, 0)
+            self.btns[key] = b
+        root.addWidget(box)
+
+        root.addWidget(hint(
+            "三档都是只限最大频率、不关核：省电 CPU 30% / GPU 50%，"
+            "平衡 CPU 60% / GPU 80%，性能放开 boost。\n"
+            "温度上限仍由内核的 LMh / cooling device 管，这里写的上限压不过热保护。"))
+        self.freq = hint("-")
+        self.freq.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        root.addWidget(self.freq)
+        root.addStretch(1)
+
+    def refresh(self) -> None:
+        cur = read_profile()
+        label = dict((k, n) for k, n, _ in PROFILES).get(cur, cur or "未知")
+        self.current.setText(f"当前档位：{label}")
+        for k, b in self.btns.items():
+            b.setChecked(k == cur)
+
+        parts = []
+        policies = "/sys/devices/system/cpu/cpufreq"
+        if os.path.isdir(policies):
+            for policy in sorted(os.listdir(policies)):
+                if not policy.startswith("policy"):
+                    continue
+                mx = num(f"{policies}/{policy}/scaling_max_freq")
+                hr = num(f"{policies}/{policy}/cpuinfo_max_freq")
+                if mx and hr:
+                    parts.append(f"{policy} {mx / 1e6:.2f}/{hr / 1e6:.2f} GHz")
+        boost = read("/sys/devices/system/cpu/cpufreq/boost")
+        gpu = num("/sys/class/devfreq/3d00000.gpu/max_freq")
+        if gpu:
+            parts.append(f"GPU {gpu / 1e6:.2f} GHz")
+        if boost != "-":
+            parts.append(f"boost={boost}")
+        self.freq.setText("　".join(parts))
+
+    def apply(self, key: str) -> None:
+        btn = self.btns[key]
+        old = btn.text()
+        btn.setText("切换中…")
+        btn.setEnabled(False)
+        QApplication.processEvents()
+        rc, out = run_root("profile", key)
+        btn.setText(old)
+        btn.setEnabled(True)
+        if rc != 0:
+            warn(self, out)
+        self.refresh()
+
+
+def read_profile() -> str:
+    try:
+        p = subprocess.run(["powerprofilesctl", "get"], capture_output=True,
+                           text=True, timeout=5)
+        return (p.stdout or "").strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+class DisplayTab(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(12)
+
+        self.label = QLabel("背光：读取中…")
+        self.label.setObjectName("big")
+        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self.label)
+
+        box = QGroupBox("屏幕亮度")
+        l = QVBoxLayout(box)
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(1, 100)
+        self.slider.setMinimumHeight(56)
+        self.slider.valueChanged.connect(
+            lambda v: self.label.setText(f"背光：{v}%"))
+        l.addWidget(self.slider)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.apply_btn = QPushButton("应用亮度")
+        self.apply_btn.setObjectName("apply")
+        self.apply_btn.clicked.connect(self.on_apply)
+        row.addWidget(self.apply_btn)
+        row.addStretch(1)
+        l.addLayout(row)
+        root.addWidget(box)
+
+        root.addWidget(hint(
+            "这里直接写 ktz8866 背光，不经过 PowerDevil。自动亮度默认关闭——"
+            "开机那一下跳 100% 就是 PowerDevil 按 AC 档重设背光造成的。"))
+        root.addStretch(1)
+        self._dirty = False
+        self.slider.valueChanged.connect(self._mark_dirty)
+
+    def _mark_dirty(self, _v: int) -> None:
+        self._dirty = True
+
+    def refresh(self) -> None:
+        cur = num(f"{BL}/brightness")
+        mx = num(f"{BL}/max_brightness")
+        if not cur or not mx:
+            self.label.setText("背光：读不到 ktz8866")
+            return
+        pct = round(cur * 100 / mx)
+        if not self._dirty:
+            self.slider.blockSignals(True)
+            self.slider.setValue(max(1, min(100, pct)))
+            self.slider.blockSignals(False)
+            self.label.setText(f"背光：{pct}%")
+
+    def on_apply(self) -> None:
+        self.apply_btn.setText("写入中…")
+        self.apply_btn.setEnabled(False)
+        QApplication.processEvents()
+        rc, out = run_root("brightness", str(self.slider.value()))
+        self.apply_btn.setText("应用亮度")
+        self.apply_btn.setEnabled(True)
+        if rc != 0:
+            warn(self, out)
+        self._dirty = False
+        self.refresh()
+
+
+class ToolsTab(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(14)
+
+        box = QGroupBox("常用工具")
+        g = QGridLayout(box)
+        g.setSpacing(12)
+        self.camera = QPushButton("相机\nqcam（SM8650 ISP）")
+        self.camera.setObjectName("tool")
+        self.camera.clicked.connect(
+            lambda: self.launch([CAMERA, "-r", "gles"], "相机"))
+        g.addWidget(self.camera, 0, 0)
+
+        self.torch = QPushButton("手电筒\n开 / 关")
+        self.torch.setObjectName("tool")
+        self.torch.clicked.connect(
+            lambda: self.launch([FLASHLIGHT, "toggle"], "手电筒"))
+        g.addWidget(self.torch, 0, 1)
+
+        self.switcher = QPushButton("切换到 Android\n重启进 ColorOS")
+        self.switcher.setObjectName("tool")
+        self.switcher.clicked.connect(self.on_switch)
+        g.addWidget(self.switcher, 1, 0, 1, 2)
+        root.addWidget(box)
+
+        box2 = QGroupBox("时间与 RTC")
+        l2 = QVBoxLayout(box2)
+        self.clock = hint("系统时间：-")
+        self.rtc = hint("RTC：-")
+        l2.addWidget(self.clock)
+        l2.addWidget(self.rtc)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.rtc_btn = QPushButton("立即写回 RTC")
+        self.rtc_btn.setObjectName("apply")
+        self.rtc_btn.clicked.connect(self.on_rtc)
+        row.addWidget(self.rtc_btn)
+        row.addStretch(1)
+        l2.addLayout(row)
+        l2.addWidget(hint(
+            "开机 60 秒后 timer 会自动写一次；这里只是手动补一次。"
+            "板子 RTC 常年停在 1970，写完 timedatectl 的 RTC time 应该变成当前 UTC。"))
+        root.addWidget(box2)
+        root.addStretch(1)
+
+    def launch(self, argv: list[str], name: str) -> None:
+        if not os.path.exists(argv[0]):
+            QMessageBox.warning(self, "打不开", f"找不到 {argv[0]}")
+            return
+        try:
+            subprocess.Popen(argv, start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            QMessageBox.warning(self, "打不开", f"{name}：{e}")
+
+    def on_switch(self) -> None:
+        if not os.path.exists(SWITCH_DESKTOP):
+            QMessageBox.warning(self, "找不到入口",
+                                f"没有 {SWITCH_DESKTOP}，无法切换。")
+            return
+        ans = QMessageBox.question(
+            self, "切换到 Android",
+            "会重启进入 ColorOS。\n\n确定切换？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            subprocess.Popen(["gio", "launch", SWITCH_DESKTOP],
+                             start_new_session=True)
+        except OSError as e:
+            QMessageBox.warning(self, "启动失败", str(e))
+
+    def on_rtc(self) -> None:
+        self.rtc_btn.setText("写入中…")
+        self.rtc_btn.setEnabled(False)
+        QApplication.processEvents()
+        rc, out = run_root("rtc")
+        self.rtc_btn.setText("立即写回 RTC")
+        self.rtc_btn.setEnabled(True)
+        if rc != 0:
+            warn(self, out)
+        self.refresh()
+
+    def refresh(self) -> None:
+        now = subprocess.run(["date", "+%Y-%m-%d %H:%M:%S %Z"],
+                             capture_output=True, text=True).stdout.strip()
+        self.clock.setText(f"系统时间：{now}")
+        self.rtc.setText(f"RTC：{read(RTC)}（UTC）")
+
+
+class Center(QTabWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("Caihong 控制中心")
+        self.setWindowIcon(QIcon.fromTheme("preferences-system"))
+        self.setStyleSheet(QSS)
+        self.setTabPosition(QTabWidget.TabPosition.North)
+        self.setMovable(False)
+        self.resize(880, 1120)
+        self.setMinimumSize(780, 900)
+
+        self.charge = ChargeTab()
+        self.perf = PerfTab()
+        self.display = DisplayTab()
+        self.tools = ToolsTab()
+        self.addTab(self.charge, "充电")
+        self.addTab(self.perf, "性能")
+        self.addTab(self.display, "显示")
+        self.addTab(self.tools, "工具")
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(3000)
+        self.currentChanged.connect(lambda _i: self.refresh())
+        self.refresh()
+
+    def refresh(self) -> None:
+        idx = self.currentIndex()
+        try:
+            if idx == 0:
+                self.charge.refresh()
+            elif idx == 1:
+                self.perf.refresh()
+            elif idx == 2:
+                self.display.refresh()
+            else:
+                self.tools.refresh()
+        except Exception as e:  # 别让一次读节点失败把整个窗口打死
+            print(f"refresh({idx}) 失败: {e}", file=sys.stderr)
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    app.setApplicationName("Caihong 控制中心")
+    w = Center()
+    w.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

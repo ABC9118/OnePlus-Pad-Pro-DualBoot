@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=控制中心
+Name[en]=Control Center
+Name[zh_CN]=控制中心
+Comment=充电 / 性能 / 显示 / 工具
+Comment[en]=Charging, performance, display and tools
+Exec=/usr/local/bin/caihong-control-center
+Icon=preferences-system
+Terminal=false
+Categories=System;Settings;
+Keywords=charge;battery;bypass;performance;brightness;camera;torch;控制中心;充电;性能;亮度;
+StartupNotify=true

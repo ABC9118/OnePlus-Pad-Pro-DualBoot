@@ -1,0 +1,8 @@
+// 允许本地活动会话用户免密操作控制中心后端（窗口通过 pkexec 调 caihong-ctl）
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        action.lookup("program") == "/usr/local/bin/caihong-ctl" &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});
