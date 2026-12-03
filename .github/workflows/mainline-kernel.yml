@@ -1,6 +1,7 @@
 name: mainline-kernel
 
-# caihong（OPD2404 / SM8650）主线内核构建
+# caihong（OPD2404 / SM8650）整内核构建
+# 与仓库 scripts/build_kernel_snapd.sh 保持一致：同一棵源码树、同一份 defconfig、同一套 mkbootimg 参数。
 # 只产出 Image / dtb / config，不接触设备，不写任何分区。
 
 on:
@@ -9,11 +10,15 @@ on:
       kernel_repo:
         description: '内核仓库'
         required: true
-        default: 'https://github.com/Lenovo-Yoga-Tab-Plus/linux-lapis.git'
+        default: 'https://github.com/Osilvfe/linux.git'
       kernel_ref:
         description: '分支或 tag（留空=仓库默认分支）'
         required: false
-        default: ''
+        default: 'caihong-v7.3'
+      localversion:
+        description: 'LOCALVERSION（要和设备 /lib/modules 的 vermagic 对齐）'
+        required: false
+        default: '-g65fe223c56b8-dirty'
       build_modules:
         description: '同时编译模块'
         type: boolean
@@ -25,7 +30,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -54,6 +59,9 @@ jobs:
             git clone --depth 1 "${{ inputs.kernel_repo }}" kernel/linux
           fi
           git -C kernel/linux log -1 --format='%H%n%cd%n%s' | tee kernel/linux.commit
+          echo "=== 这棵树里有没有 caihong ==="
+          ls -l kernel/linux/drivers/gpu/drm/panel/panel-novatek-nt36532.c 2>/dev/null || true
+          ls -l kernel/linux/arch/arm64/boot/dts/qcom/sm8650-oneplus-caihong.dts 2>/dev/null || true
 
       - name: Apply local patches
         run: |
@@ -90,29 +98,32 @@ jobs:
             diff -u "$CFG" .config > ../config-diff.txt || true
             echo "=== 配置差异行数 ==="; wc -l < ../config-diff.txt
           else
-            echo "::warning::仓内没有 caihong-known-good.txt，退回 lapis_defconfig"
-            make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- lapis_defconfig
-            ./scripts/config --file .config \
-              -e CONFIG_DRM -e CONFIG_DRM_MSM \
-              -e CONFIG_DRM_PANEL_NOVATEK_NT36532 \
-              -e CONFIG_BACKLIGHT_KTZ8866 \
-              -e CONFIG_TOUCHSCREEN_NT36532E \
-              -e CONFIG_CHARGER_SC8547_CAIHONG \
-              -e CONFIG_KEYBOARD_ONEPLUS_POGO
+            echo "::warning::仓内没有 caihong-known-good.txt，退回树内 caihong_defconfig"
+            make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- caihong_defconfig
           fi
+
+          # 关键：和设备 /lib/modules 的 vermagic 对齐，否则 rootfs 里的 .ko 全部插不进去
+          LV="${{ inputs.localversion }}"
+          if [ -n "$LV" ]; then
+            ./scripts/config --file .config --set-str LOCALVERSION "$LV" --disable LOCALVERSION_AUTO
+            echo "LOCALVERSION 钉成: $LV"
+          fi
+
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
-          grep -E 'CONFIG_DRM_MSM=|CONFIG_DRM_PANEL_NOVATEK_NT36532=|CONFIG_BACKLIGHT_KTZ8866=|CONFIG_TOUCHSCREEN_NT36532E=|CONFIG_SND_SOC_AW88261=|CONFIG_SCSI_UFS_QCOM=|CONFIG_ARM64_4K_PAGES=|CONFIG_ARM64_VA_BITS=|CONFIG_RANDOMIZE_BASE=|CONFIG_MODULES=|CONFIG_LOCALVERSION=|CONFIG_INITRAMFS_SOURCE=' .config | tee ../config-check.txt
+          make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- kernelrelease | tee ../kernelrelease.txt
+          grep -E 'CONFIG_DRM_MSM=|CONFIG_DRM_PANEL_NOVATEK_NT36532=|CONFIG_BACKLIGHT_KTZ8866=|CONFIG_TOUCHSCREEN_NT36532E=|CONFIG_SND_SOC_AW88261=|CONFIG_SCSI_UFS_QCOM=|CONFIG_ARM64_4K_PAGES=|CONFIG_ARM64_VA_BITS=|CONFIG_RANDOMIZE_BASE=|CONFIG_MODULES=|CONFIG_LOCALVERSION=|CONFIG_LOCALVERSION_AUTO=|CONFIG_INITRAMFS_SOURCE=|CONFIG_EXTRA_FIRMWARE=' .config | tee ../config-check.txt
 
       - name: Build Image + dtbs
         run: |
           cd kernel/linux
-          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image dtbs
+          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image dtbs qcom/sm8650-oneplus-caihong.dtb
 
       - name: Build modules
         if: ${{ inputs.build_modules }}
         run: |
           cd kernel/linux
           make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- INSTALL_MOD_PATH="$GITHUB_WORKSPACE/out/modules" modules_install
 
       - name: Collect
         run: |
@@ -123,8 +134,16 @@ jobs:
           cp kernel/linux/.config "$out/config"
           cp kernel/config-check.txt "$out/" 2>/dev/null || true
           cp kernel/config-diff.txt "$out/" 2>/dev/null || true
+          cp kernel/kernelrelease.txt "$out/" 2>/dev/null || true
           cp kernel/linux/System.map "$out/" 2>/dev/null || true
-          { echo "kernel: $(cat kernel/linux.commit)"; echo "repo: ${{ inputs.kernel_repo }}"; echo "ref: ${{ inputs.kernel_ref }}"; } > "$out/build-info.txt"
+          {
+            echo "kernel: $(cat kernel/linux.commit)"
+            echo "repo: ${{ inputs.kernel_repo }}"
+            echo "ref: ${{ inputs.kernel_ref }}"
+            echo "vermagic: $(cat kernel/kernelrelease.txt 2>/dev/null)"
+            echo "image_size: $(stat -c%s kernel/linux/arch/arm64/boot/Image)"
+            echo "原厂 boot_b 里的 Image: 45988352 B（参考值）"
+          } > "$out/build-info.txt"
           sha256sum "$out"/Image "$out"/*.dtb 2>/dev/null | tee -a "$out/build-info.txt" || true
           ls -lh "$out"
 
