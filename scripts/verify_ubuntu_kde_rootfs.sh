@@ -347,12 +347,12 @@ if grep -q "powerButtonAction=64" "$MNT/home/ubuntu/.config/powermanagementprofi
     && grep -q "Enabled=false" "$MNT/etc/xdg/kwalletrc" \
     && grep -q "SystemConnectionsByDefault=true" "$MNT/home/ubuntu/.config/plasma-nm" \
     && grep -q "SystemConnectionsByDefault=true" "$MNT/etc/xdg/plasma-nm" \
-    && grep -q "ieee80211_regdom=US" "$MNT/etc/modprobe.d/caihong-wifi.conf" \
+    && grep -q "ieee80211_regdom=CN" "$MNT/etc/modprobe.d/caihong-wifi.conf" \
     && [ -x "$MNT/etc/NetworkManager/dispatcher.d/10-caihong-wifi-regdom" ] \
     && [ -s "$MNT/usr/lib/firmware/regulatory.db" ] \
     && grep -q '"autorotate-tablet-only": false' "$MNT/home/ubuntu/.local/share/kscreen/control/configs/b5350822fc24a835e633b5bf90f2b56d" \
     && [ -L "$MNT/etc/systemd/system/multi-user.target.wants/caihong-wifi-regdom.service" ]; then
-    pass "Power button, KWallet bypass, system Wi-Fi, KScreen autorotate, and 5GHz regdom persisted"
+    pass "Power button, KWallet bypass, system Wi-Fi, KScreen autorotate, and CN regdom persisted"
 else
     fail "Missing PowerDevil/KWallet/KScreen/regdom persistence settings"
 fi
@@ -387,24 +387,22 @@ for f in \
     usr/local/bin/caihong-flashlight \
     usr/local/bin/caihong-flashlight-toggle \
     usr/local/bin/caihong-flashlight-gui \
-    usr/share/applications/caihong-camera.desktop \
-    usr/share/applications/caihong-flashlight.desktop \
-    home/ubuntu/Desktop/caihong-camera.desktop \
-    home/ubuntu/Desktop/caihong-flashlight.desktop \
+    usr/share/applications/caihong-control-center.desktop \
     usr/share/caihong/libcamera-build-info \
     usr/share/caihong/vaapi-build-info \
     usr/local/bin/caihong-audio-route \
     etc/systemd/system/caihong-audio-route.service \
-    usr/local/bin/caihong-charge-mode \
-    usr/local/bin/caihong-charge-panel \
-    usr/share/polkit-1/rules.d/50-caihong-charge.rules \
-    usr/share/applications/caihong-charge.desktop \
-    home/ubuntu/Desktop/caihong-charge.desktop \
+    usr/local/bin/caihong-ctl \
+    usr/local/bin/caihong-control-center \
+    usr/share/polkit-1/rules.d/50-caihong-ctl.rules \
     etc/xdg/fcitx5/conf/classicui.conf \
     usr/local/bin/caihong-pen-rightclick.py \
     etc/systemd/system/caihong-pen-button.service \
+    etc/udev/rules.d/90-caihong-pen-button.rules \
     usr/local/bin/caihong-backlight-default \
     etc/systemd/system/caihong-backlight-default.service \
+    usr/local/bin/caihong-backlight-restore \
+    etc/systemd/system/caihong-backlight-restore.service \
     etc/xdg/powerdevilrc \
     etc/systemd/system/caihong-rtc-sync.service \
     etc/systemd/system/caihong-rtc-sync.timer \
