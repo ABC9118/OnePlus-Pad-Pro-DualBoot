@@ -452,6 +452,11 @@ jobs:
             # 也不需要在构建后替换模块树（caihong-kernel 已把 vermagic 钉死）
             sudo -E BASE_TARBALL="$BASE_TARBALL" DEB_DIR="$PWD/dist" \
               bash scripts/build_rootfs.sh 2>&1 | tee "$RUNNER_TEMP/rootfs-build.log"
+            # deb 模式跳过了 Stage kernel artifacts，KVER 得就从装好的包树里取（发布文案要用）
+            KVER="$(ls -1 /var/cache/ubuntu_kde_build/usr/lib/modules | head -1)"
+            test -n "$KVER"
+            echo "KVER=$KVER" >> "$GITHUB_ENV"
+            echo "内核版本 \`$KVER\`（来自 caihong-kernel 包）" >> "$GITHUB_STEP_SUMMARY"
           else
             sudo -E ARCH_RAW=/var/cache/arch.raw.img \
               BASE_TARBALL="$BASE_TARBALL" \
