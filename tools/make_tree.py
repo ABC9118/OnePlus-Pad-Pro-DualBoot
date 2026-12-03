@@ -1,66 +1,88 @@
 #!/usr/bin/env python3
-"""按 packaging/map.tsv 把 unowned.txt 里的文件从 rootfs 复制到 packaging/<pkg>/tree/
+"""按 packaging/lists/<pkg>.lst 从 rootfs 抽文件，加上 DEBIAN/ 与 tree/，组装 staging/<pkg>
 
-用法： ./tools/make_tree.py <rootfs 挂载点>
-前置： manifest.tsv / unowned.txt 已生成，packaging/map.tsv 已写好
+用法： ./tools/make_tree.py <rootfs 挂载点> <输出目录，如 staging>
+
+规则：
+  - DEBIAN/ 整份拷入（必须存在，否则跳过该目录）
+  - lists/<pkg>.lst 里的路径逐个从 rootfs 拷入，保留软链与权限
+  - tree/ 覆盖在最后（手写文件优先）
+  - DEBIAN/conffiles 自动生成：扫 staging/<pkg>/etc 下的全部文件
 """
+import os
 import pathlib
 import shutil
 import sys
 
 
+def copy_path(src: pathlib.Path, dst: pathlib.Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_symlink():
+        if dst.is_symlink() or dst.exists():
+            dst.unlink()
+        dst.symlink_to(os.readlink(src))
+    else:
+        shutil.copy2(src, dst, follow_symlinks=False)
+
+
 def main() -> int:
-    if len(sys.argv) != 2:
+    if len(sys.argv) != 3:
         print(__doc__, file=sys.stderr)
         return 2
     root = pathlib.Path(sys.argv[1]).resolve()
-    out = pathlib.Path("packaging")
+    outdir = pathlib.Path(sys.argv[2]).resolve()
+    base = pathlib.Path("packaging")
 
-    rules = []
-    map_file = out / "map.tsv"
-    if not map_file.is_file():
-        print(f"ERROR: {map_file} 不存在", file=sys.stderr)
-        return 2
-    for line in map_file.read_text().splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
+    total_missing = 0
+    for pkgdir in sorted(base.iterdir()):
+        if not pkgdir.is_dir() or not (pkgdir / "DEBIAN" / "control").is_file():
             continue
-        parts = line.split("\t")
-        if len(parts) < 2:
-            continue
-        pkg, prefix = parts[0].strip(), parts[1].strip()
-        rules.append((prefix, pkg))
-    rules.sort(key=lambda x: -len(x[0]))  # 最长前缀优先
+        pkg = pkgdir.name
+        st = outdir / pkg
+        if st.exists():
+            shutil.rmtree(st)
+        st.mkdir(parents=True)
 
-    stats = {}
-    copied = 0
-    missing = 0
-    for line in pathlib.Path("unowned.txt").read_text().splitlines():
-        rel = line.strip()
-        if not rel:
-            continue
-        src = root / rel.lstrip("/")
-        if src.is_symlink():
-            pkg = next((p for pre, p in rules if rel.startswith(pre)), "caihong-platform")
-            dst = out / pkg / "tree" / rel.lstrip("/")
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            if not dst.is_symlink():
-                dst.symlink_to(src.readlink())
-            stats[pkg] = stats.get(pkg, 0) + 1
-            copied += 1
-            continue
-        if not src.exists() or src.is_dir():
-            missing += 1
-            continue
-        pkg = next((p for pre, p in rules if rel.startswith(pre)), "caihong-platform")
-        dst = out / pkg / "tree" / rel.lstrip("/")
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst, follow_symlinks=False)
-        stats[pkg] = stats.get(pkg, 0) + 1
-        copied += 1
+        shutil.copytree(pkgdir / "DEBIAN", st / "DEBIAN")
 
-    print(f"复制 {copied} 个条目，跳过 {missing} 个（不存在或目录）")
-    for pkg, n in sorted(stats.items()):
-        print(f"  {pkg}: {n}")
+        copied = 0
+        missing = 0
+        lst = base / "lists" / f"{pkg}.lst"
+        if lst.is_file():
+            for line in lst.read_text().splitlines():
+                rel = line.strip()
+                if not rel:
+                    continue
+                src = root / rel.lstrip("/")
+                if not (src.exists() or src.is_symlink()):
+                    missing += 1
+                    continue
+                copy_path(src, st / rel.lstrip("/"))
+                copied += 1
+
+        tree = pkgdir / "tree"
+        if tree.is_dir():
+            for dirpath, _, files in os.walk(tree):
+                for name in files:
+                    src = pathlib.Path(dirpath) / name
+                    copy_path(src, st / src.relative_to(tree))
+                    copied += 1
+
+        etc = st / "etc"
+        conffiles = []
+        if etc.is_dir():
+            for dirpath, _, files in os.walk(etc):
+                for name in files:
+                    full = pathlib.Path(dirpath) / name
+                    conffiles.append("/" + str(full.relative_to(st)))
+            if conffiles:
+                (st / "DEBIAN" / "conffiles").write_text("\n".join(sorted(conffiles)) + "\n")
+
+        total_missing += missing
+        print(f"{pkg:24s} 拷入 {copied:5d}  缺失 {missing:3d}  conffiles {len(conffiles):3d}")
+
+    if total_missing:
+        print(f"::warning::共 {total_missing} 个路径在镜像里不存在")
     return 0
 
 

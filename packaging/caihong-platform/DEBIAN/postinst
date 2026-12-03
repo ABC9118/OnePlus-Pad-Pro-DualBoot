@@ -1,0 +1,36 @@
+#!/bin/sh
+set -e
+
+UNITS="caihong-adbd caihong-audio-route caihong-autocharge caihong-backlight-default \
+ caihong-bluetooth-autostart caihong-boot-mark caihong-charge caihong-grow-rootfs \
+ caihong-hardware-mac caihong-keyboard caihong-mark-boot-successful caihong-pen-button \
+ caihong-wifi-regdom caihong-bluetooth-late-autostart.timer caihong-pen-autoconnect.timer \
+ caihong-pen-charge.timer caihong-pen-pair.timer caihong-rtc-sync.timer"
+
+GRAPHICAL_UNITS="caihong-backlight-restore caihong-clean-pogo-kde caihong-fix-kwin-brightness caihong-display-input"
+
+case "$1" in
+configure)
+    ldconfig || true
+    systemctl --system daemon-reload || true
+
+    for u in $UNITS; do
+        systemctl enable "$u" >/dev/null 2>&1 || true
+    done
+    for u in $GRAPHICAL_UNITS; do
+        systemctl enable "$u" >/dev/null 2>&1 || true
+    done
+
+    # tuned 代替自编 power-profiles-daemon（两者抢 net.hadess.PowerProfiles）
+    if command -v tuned-adm >/dev/null 2>&1; then
+        tuned-adm profile caihong >/dev/null 2>&1 || true
+        systemctl enable tuned >/dev/null 2>&1 || true
+    fi
+
+    # PPD 已不在支持范围，存在则停掉（不强制卸，交给镜像脚本）
+    systemctl disable --now power-profiles-daemon >/dev/null 2>&1 || true
+    ;;
+abort-upgrade|abort-remove|abort-deconfigure)
+    ;;
+esac
+exit 0
