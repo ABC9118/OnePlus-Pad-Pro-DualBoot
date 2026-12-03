@@ -4,7 +4,6 @@ name: p1-land-2604
 #   在 CI 里跑一次 PROFILE_ONLY=1，把三份被就地改写的脚本拷到 scripts/p26/，再提交回仓库。
 # 为什么这么做：24.04 已冻结，断言机制赖以存在的前提（24.04 那份还要能跑）消失；
 # 直接删机制前，先把「26.04 到底改了什么」固化下来，可 review、可回退。
-# 产物只是暂存位，真正接入构建要等 build_rootfs.sh 做 dpkg 化那次提交。
 
 on:
   workflow_dispatch:
@@ -39,15 +38,15 @@ jobs:
           cp scripts/build_ubuntu24_kde_clean.sh   scripts/p26/build_rootfs.sh
           cp scripts/verify_ubuntu_kde_rootfs.sh   scripts/p26/verify_rootfs.sh
           cp scripts/fast_pack_and_verify.sh       scripts/p26/pack_and_verify.sh
+          echo "--- 与 24.04 原件的差异行数 ---"
+          printf '%-10s %s\n' build  "$(diff -u scripts/build_ubuntu24_kde_clean.sh scripts/p26/build_rootfs.sh | grep -cE '^[+-][^+-]' || true)"
+          printf '%-10s %s\n' verify "$(diff -u scripts/verify_ubuntu_kde_rootfs.sh scripts/p26/verify_rootfs.sh | grep -cE '^[+-][^+-]' || true)"
+          printf '%-10s %s\n' pack   "$(diff -u scripts/fast_pack_and_verify.sh scripts/p26/pack_and_verify.sh | grep -cE '^[+-][^+-]' || true)"
           for f in build_ubuntu24_kde_clean.sh verify_ubuntu_kde_rootfs.sh fast_pack_and_verify.sh; do
             git checkout -- "scripts/$f"
           done
+          echo "--- 待提交 ---"
           git status --short
-          echo "--- 26.04 与 24.04 的差异行数 ---"
-          for p in build:build_ubuntu24_kde_clean.sh verify:verify_ubuntu_kde_rootfs.sh pack:fast_pack_and_verify.sh; do
-            a=${p%%:*}; b=${p##*:}
-            printf '%-8s %s\n' "$a" "$(diff -u scripts/$b scripts/p26/$a.rootfs.sh 2>/dev/null | grep -c '^[+-]' || true)"
-          done
 
       - name: 提交
         run: |
@@ -60,4 +59,4 @@ jobs:
             exit 0
           fi
           git commit -m 'P1: 26.04 断言式改写结果落地为真文件（scripts/p26，CI 产出）[skip ci]'
-          git push origin HEAD:${{ github.ref_name }}
+          git push origin "HEAD:${{ github.ref_name }}"
