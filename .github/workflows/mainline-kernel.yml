@@ -61,24 +61,18 @@ jobs:
           shopt -s nullglob
           patches=(kernel/patches/*.patch kernel/patches/*.mbox)
           if [ ${#patches[@]} -eq 0 ]; then
-            echo "kernel/patches 为空，跳过（用自带 caihong 支持的仓库时这是正常的）"
+            echo "kernel/patches 为空，跳过"
             exit 0
           fi
           cd kernel/linux
-          for p in ../patches/*.patch; do
-            echo "apply $p"; git apply -3 "$p"
-          done
-          for m in ../patches/*.mbox; do
-            echo "am $m"; git am "$m"
-          done
+          for p in ../patches/*.patch; do echo "apply $p"; git apply -3 "$p"; done
+          for m in ../patches/*.mbox; do echo "am $m"; git am "$m"; done
 
       - name: Check caihong devicetree
         run: |
           dts=kernel/linux/arch/arm64/boot/dts/qcom/sm8650-oneplus-caihong.dts
           if [ ! -f "$dts" ]; then
-            echo "::error::这棵树里没有 $dts，换 kernel_repo 或在 kernel/patches 放补丁"
-            ls kernel/linux/arch/arm64/boot/dts/qcom/ | grep -i -E 'sm8650|oneplus' || true
-            exit 1
+            echo "::error::这棵树里没有 $dts"; exit 1
           fi
           grep -n -m5 -E 'compatible|model' "$dts"
 
@@ -87,23 +81,30 @@ jobs:
           cd kernel/linux
           if [ -f arch/arm64/configs/caihong_defconfig ]; then
             make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- caihong_defconfig
+          elif [ -f arch/arm64/configs/lapis_defconfig ]; then
+            make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- lapis_defconfig
           else
             make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
           fi
           ./scripts/config --file .config \
-            -e CONFIG_DRM -e CONFIG_DRM_MSM -e CONFIG_QCOM_LLCC \
-            -e CONFIG_SCSI_UFS_QCOM -e CONFIG_PHY_QCOM_QMP_UFS \
-            -e CONFIG_PHY_QCOM_QMP_COMBO \
+            -e CONFIG_DRM -e CONFIG_DRM_MSM \
+            -e CONFIG_DRM_PANEL_NOVATEK_NT36532 \
+            -e CONFIG_BACKLIGHT_KTZ8866 -e CONFIG_BACKLIGHT_CLASS_DEVICE \
+            -e CONFIG_TOUCHSCREEN_NT36532E \
+            -e CONFIG_BATTERY_QCOM_BATTMGR -e CONFIG_BATTERY_QCOM_BATTMGR_CAIHONG \
+            -e CONFIG_CHARGER_SC8547_CAIHONG -e CONFIG_CHARGER_CAIHONG_PEN \
+            -e CONFIG_KEYBOARD_ONEPLUS_POGO \
+            -e CONFIG_SND_SOC_AW88261 -e CONFIG_SND_SOC \
+            -e CONFIG_SCSI_UFSHCD -e CONFIG_SCSI_UFS_QCOM -e CONFIG_SCSI_UFS_BSG \
+            -e CONFIG_PHY_QCOM_QMP -e CONFIG_PHY_QCOM_EUSB2_REPEATER \
             -e CONFIG_TYPEC -e CONFIG_TYPEC_UCSI -e CONFIG_UCSI_PMIC_GLINK \
-            -e CONFIG_USB_DWC3 -e CONFIG_USB_DWC3_QCOM \
-            -e CONFIG_PINCTRL_SM8650 \
-            -e CONFIG_QCOM_CLK_RPMH -e CONFIG_QCOM_RPMHPD \
+            -e CONFIG_TYPEC_MUX_WCD939X_USBSS \
+            -e CONFIG_USB_DWC3 -e CONFIG_PINCTRL_SM8650_LPASS_LPI \
+            -e CONFIG_QCOM_CLK_RPMH -e CONFIG_QCOM_RPMHPD -e CONFIG_QCOM_LLCC \
             -e CONFIG_SERIAL_QCOM_GENI -e CONFIG_SERIAL_QCOM_GENI_CONSOLE \
-            -e CONFIG_I2C_QCOM_GENI -e CONFIG_SPI_QCOM_GENI \
-            -e CONFIG_ARM_SMMU -e CONFIG_QCOM_IOMMU \
             -e CONFIG_EXT4_FS -e CONFIG_DEVTMPFS -e CONFIG_DEVTMPFS_MOUNT
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
-          grep -E 'CONFIG_DRM_MSM|CONFIG_SCSI_UFS_QCOM|CONFIG_PINCTRL_SM8650' .config | tee ../config-check.txt
+          grep -E 'CONFIG_DRM_PANEL_NOVATEK_NT36532|CONFIG_BACKLIGHT_KTZ8866|CONFIG_TOUCHSCREEN_NT36532E|CONFIG_CHARGER_SC8547_CAIHONG|CONFIG_KEYBOARD_ONEPLUS_POGO|CONFIG_SND_SOC_AW88261|CONFIG_DRM_MSM|CONFIG_SCSI_UFS_QCOM' .config | tee ../config-check.txt
 
       - name: Build Image + dtbs
         run: |
@@ -121,15 +122,15 @@ jobs:
           set -e
           out=out/mainline; mkdir -p "$out"
           cp kernel/linux/arch/arm64/boot/Image "$out/"
-          cp kernel/linux/arch/arm64/boot/dts/qcom/sm8650-oneplus-caihong.dtb "$out/" 2>/dev/null || \
-            echo "::warning::没生成 caihong dtb"
+          cp kernel/linux/arch/arm64/boot/dts/qcom/sm8650-oneplus-caihong.dtb "$out/" 2>/dev/null || echo "::warning::没生成 caihong dtb"
           cp kernel/linux/.config "$out/config"
-          cp kernel/linux/System.map "$out/" 2>/dev/null || true
           cp kernel/config-check.txt "$out/" 2>/dev/null || true
-          { echo "kernel: $(cat kernel/linux.commit)"; echo "repo: ${{ inputs.kernel_repo }}";
-            echo "ref: ${{ inputs.kernel_ref }}"; } > "$out/build-info.txt"
+          cp kernel/linux/System.map "$out/" 2>/dev/null || true
+          { echo "kernel: $(cat kernel/linux.commit)"; echo "repo: ${{ inputs.kernel_repo }}"; echo "ref: ${{ inputs.kernel_ref }}"; } > "$out/build-info.txt"
           sha256sum "$out"/Image "$out"/*.dtb 2>/dev/null | tee -a "$out/build-info.txt" || true
           ls -lh "$out"
+          sz=$(stat -c%s "$out/Image" 2>/dev/null || echo 0)
+          if [ "$sz" -gt 150000000 ]; then echo "::warning::Image 超过 150MB"; fi
 
       - name: Upload
         uses: actions/upload-artifact@v4
