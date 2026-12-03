@@ -4,7 +4,7 @@ name: p1-image
 # 再跟参考镜像（release 里正在跑的那份）做 §6.5 的对比。
 #
 # 目的不是产出可刷镜像，而是回答两个问题：
-#   1) 12 个 deb 能不能在一张干净的 26.04 base 上装完（依赖/冲突/contffile）
+#   1) 12 个 deb 能不能在一张干净的 26.04 base 上装完（依赖/冲突/conffile）
 #   2) 装完之后的 dpkg -l 与 enabled units 跟今天在用的镜像差多少
 
 on:
@@ -68,13 +68,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          RID="$(gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=caihong-debs&per_page=100" \
-            | BR="$GITHUB_REF_NAME" jq -r '
-              [ .artifacts[] | select(.expired == false) ]
-              | sort_by(.created_at) | reverse
-              | (([ .[] | select(.workflow_run.head_branch == env.BR) ] | .[0]) // .[0])
-              | if . == null then "" else .workflow_run.id end
-            '")"
+          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=caihong-debs&per_page=100" \
+            > /tmp/arts.json
+          export BR="$GITHUB_REF_NAME"
+          RID="$(jq -r '
+            [ .artifacts[] | select(.expired == false) ]
+            | sort_by(.created_at) | reverse
+            | ([ .[] | select(.workflow_run.head_branch == env.BR) ][0] // .[0])
+            | if . == null then "" else .workflow_run.id end
+          ' /tmp/arts.json)"
           [ -n "$RID" ] || { echo "::error::没有未过期的 caihong-debs artifact"; exit 1; }
           echo "deb 来源 run: $RID"
           gh run download "$RID" -n caihong-debs -D dist
