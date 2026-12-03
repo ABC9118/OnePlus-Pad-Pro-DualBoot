@@ -220,7 +220,7 @@ fi
 chroot "$ROOTFS" /usr/local/sbin/caihong-fix-kwin-brightness || true
 
 # 5.5b 手写笔：上游那套 pen 协议层（pair / autoconnect / charge）我们一个都没带，
-#      所以蓝牙能连上但笔连不上扫掴模式。全量拷进去并 enable 定时器。
+#      所以蓝牙能连上但笔连不上扫描模式。全量拷进去并 enable 定时器。
 for f in \
     usr/local/sbin/caihong-pen-pair \
     usr/local/sbin/caihong-pen-autoconnect \
@@ -274,10 +274,10 @@ if [ ! -x "$ROOTFS/usr/bin/falkon" ]; then
         || echo "[WARN] 浏览器安装失败（构建不因此中止）"
     # U 盘：NTFS 走 ntfs-3g（内核没开 ntfs3），FAT32 由 dosfstools 覆盖，
     # exFAT 需要内核 CONFIG_EXFAT_FS（当前 caihong_defconfig 没开，装 exfatprogs 备用）。
-    # python3-pyqt6 是充电面板的运行时依赖；pulseaudio-utils 提供 pactl，
+    # python3-pyqt6 是控制中心的运行时依赖；pulseaudio-utils 提供 pactl，
     # 排查音频时 KDE 设置里的「测试」按钮和脚本都要用它。
     chroot "$ROOTFS" bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ntfs-3g exfatprogs mtools python3-pyqt6 pulseaudio-utils' \
-        || echo "[WARN] 存储/面板依赖安装失败（构建不因此中止）"
+        || echo "[WARN] 存储/控制中心依赖安装失败（构建不因此中止）"
     chroot "$ROOTFS" apt-get clean >/dev/null 2>&1 || true
     rm -rf "$ROOTFS/var/lib/apt/lists/"* 2>/dev/null || true
     rm -f "$ROOTFS/etc/resolv.conf"
@@ -296,8 +296,8 @@ if [ ! -x "$ROOTFS/usr/bin/falkon" ]; then
         || echo "[WARN] 默认浏览器设置失败（构建不因此中止）"
 fi
 
-# 5.7 音频路由 / 充电面板 / fcitx5 字号（rootfs 内补齐，不改上游包）
-echo "[1/5] Installing audio routing, charge panel and fcitx5 defaults..."
+# 5.7 音频路由 / 控制中心 / fcitx5 字号（rootfs 内补齐，不改上游包）
+echo "[1/5] Installing audio routing, control center and fcitx5 defaults..."
 install -m 0755 "$WORKSPACE/assets/audio/caihong-audio-route" "$ROOTFS/usr/local/bin/caihong-audio-route"
 cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-audio-route.service"
 [Unit]
@@ -319,23 +319,36 @@ mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
 ln -sf /etc/systemd/system/caihong-audio-route.service \
     "$ROOTFS/etc/systemd/system/multi-user.target.wants/caihong-audio-route.service"
 
-install -m 0755 "$WORKSPACE/assets/charge-panel/caihong-charge-mode" "$ROOTFS/usr/local/bin/caihong-charge-mode"
-install -m 0755 "$WORKSPACE/assets/charge-panel/caihong-charge-panel" "$ROOTFS/usr/local/bin/caihong-charge-panel"
+# 5.7a 控制中心：充电 / 性能 / 显示 / 工具 四板块合一，取代原来散落的
+#      charge / camera / flashlight / switch-to-android 四个桌面图标。
+install -m 0755 "$WORKSPACE/assets/control-center/caihong-ctl" "$ROOTFS/usr/local/bin/caihong-ctl"
+install -m 0755 "$WORKSPACE/assets/control-center/caihong-control-center" \
+    "$ROOTFS/usr/local/bin/caihong-control-center"
 install -d -m 0755 "$ROOTFS/usr/share/polkit-1/rules.d"
-install -m 0644 "$WORKSPACE/assets/charge-panel/50-caihong-charge.rules" \
-    "$ROOTFS/usr/share/polkit-1/rules.d/50-caihong-charge.rules"
-install -m 0644 "$WORKSPACE/assets/charge-panel/caihong-charge.desktop" \
-    "$ROOTFS/usr/share/applications/caihong-charge.desktop"
-install -d -m 0755 "$ROOTFS/home/ubuntu/Desktop"
-install -m 0755 "$ROOTFS/usr/share/applications/caihong-charge.desktop" \
-    "$ROOTFS/home/ubuntu/Desktop/caihong-charge.desktop"
-chroot "$ROOTFS" chown ubuntu:ubuntu /home/ubuntu/Desktop/caihong-charge.desktop 2>/dev/null || true
+install -m 0644 "$WORKSPACE/assets/control-center/50-caihong-ctl.rules" \
+    "$ROOTFS/usr/share/polkit-1/rules.d/50-caihong-ctl.rules"
+install -m 0644 "$WORKSPACE/assets/control-center/caihong-control-center.desktop" \
+    "$ROOTFS/usr/share/applications/caihong-control-center.desktop"
+
+# 旧入口全部撤掉（含桌面图标）。控制中心里的「工具」板块已经能开相机、手电筒、
+# 切 Android；switch-to-android.desktop 留着（工具板块用 gio launch 调它），
+# 但桌面上不再放图标。
+rm -f "$ROOTFS/usr/share/applications/caihong-charge.desktop" \
+      "$ROOTFS/usr/share/applications/caihong-camera.desktop" \
+      "$ROOTFS/usr/share/applications/caihong-flashlight.desktop" \
+      "$ROOTFS/usr/share/polkit-1/rules.d/50-caihong-charge.rules" \
+      "$ROOTFS/usr/local/bin/caihong-charge-mode" \
+      "$ROOTFS/usr/local/bin/caihong-charge-panel" \
+      "$ROOTFS/home/ubuntu/Desktop/caihong-charge.desktop" \
+      "$ROOTFS/home/ubuntu/Desktop/caihong-camera.desktop" \
+      "$ROOTFS/home/ubuntu/Desktop/caihong-flashlight.desktop" \
+      "$ROOTFS/home/ubuntu/Desktop/caihong-switch-to-android.desktop"
 
 install -d -m 0755 "$ROOTFS/etc/xdg/fcitx5/conf"
 install -m 0644 "$WORKSPACE/assets/fcitx5/classicui.conf" \
     "$ROOTFS/etc/xdg/fcitx5/conf/classicui.conf"
 
-# 5.7b 笔杆键 / 背光默认 15% / powerdevil 空闲降亮息屏 / RTC 回写
+# 5.7b 笔杆键 / 背光默认 15% / 开机亮度回填 / powerdevil 空闲降亮息屏 / RTC 回写
 bash "$WORKSPACE/scripts/caihong_extras_install.sh" "$ROOTFS"
 
 # 5.7c power-profiles-daemon：宿主编译（带 qcom cpufreq 驱动）后 DESTDIR 灌进 rootfs，
