@@ -525,17 +525,29 @@ chmod 0644 "$ROOTFS/etc/systemd/system/caihong-powerkey.service"
 # pulseaudio，在 26.04 上必然停在 unconfigured，给 dpkg 库留坏记录。
 CANBERRA_DIR="$ROOTFS/usr/lib/aarch64-linux-gnu/libcanberra-0.30"
 CANBERRA_SO="$CANBERRA_DIR/libcanberra-pulse.so"
+CANBERRA_REL="usr/lib/aarch64-linux-gnu/libcanberra-0.30/libcanberra-pulse.so"
 if [ -d "$CANBERRA_DIR" ] && [ ! -f "$CANBERRA_SO" ]; then
     TMPD=$(mktemp -d)
-    URL="https://mirrors.ustc.edu.cn/ubuntu-ports/pool/main/libc/libcanberra/libcanberra-pulse_0.30-7ubuntu1_arm64.deb"
-    if curl -fsSL --retry 3 --connect-timeout 20 -o "$TMPD/p.deb" "$URL" &&
-       dpkg-deb -x "$TMPD/p.deb" "$TMPD/x" 2>/dev/null &&
-       [ -f "$TMPD/x$CANBERRA_SO" ]; then
-        install -m 0644 "$TMPD/x$CANBERRA_SO" "$CANBERRA_SO"
-        echo "[extras] libcanberra-pulse.so 已装入"
-    else
-        echo "[warn] libcanberra-pulse.so 获取失败，KCM 测试按钮将不可用（不影响实际出声）"
-    fi
+    ok=0
+    # 多个源轮着试：CI 上 USTC 偶尔取不到，必须留下失败原因，不能静默过。
+    for MIRROR in \
+        "https://mirrors.ustc.edu.cn/ubuntu-ports" \
+        "https://ports.ubuntu.com/ubuntu-ports" \
+        "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports"; do
+        URL="$MIRROR/pool/main/libc/libcanberra/libcanberra-pulse_0.30-7ubuntu1_arm64.deb"
+        if curl -fsSL --retry 2 --connect-timeout 20 -o "$TMPD/p.deb" "$URL" 2>"$TMPD/err"; then
+            if dpkg-deb -x "$TMPD/p.deb" "$TMPD/x" 2>"$TMPD/err2" && [ -f "$TMPD/x/$CANBERRA_REL" ]; then
+                install -m 0644 "$TMPD/x/$CANBERRA_REL" "$CANBERRA_SO"
+                echo "[extras] libcanberra-pulse.so 已装入（源 $MIRROR）"
+                ok=1
+                break
+            fi
+            echo "[warn] $MIRROR 包内没有 $CANBERRA_REL：$(cat "$TMPD/err2" 2>/dev/null | head -2)"
+        else
+            echo "[warn] $MIRROR 下载失败：$(cat "$TMPD/err" 2>/dev/null | head -2)"
+        fi
+    done
+    [ "$ok" = 1 ] || echo "[WARN] libcanberra-pulse.so 全部源都失败，KCM 测试按钮不可用（不影响实际出声）"
     rm -rf "$TMPD"
 fi
 
