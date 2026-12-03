@@ -3,10 +3,9 @@
 
 用法： ./tools/split_lists.py [unowned-ours.txt]
 
-packaging/exclude.txt：不该进任何设备包的路径（系统级配置），格式：
-    前缀<TAB>必须包含的子串（可省略）
-  - 只写前缀：该前缀下全部丢弃
-  - 带子串：仅丢弃不含该子串的（用来“只保留 caihong 的” ）
+两个表的列序不同，别弄反：
+  packaging/map.tsv      包名<TAB>路径前缀
+  packaging/exclude.txt  路径前缀<TAB>必须包含的子串（可省略）
 """
 import collections
 import pathlib
@@ -15,19 +14,15 @@ import sys
 DEFAULT_INPUT = "unowned-ours.txt"
 
 
-def read_rules(path: pathlib.Path):
-    rules = []
+def read_rows(path: pathlib.Path):
+    rows = []
     if not path.is_file():
-        return rules
+        return rows
     for line in path.read_text().splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        parts = line.split("\t")
-        prefix = parts[0].strip()
-        keep = parts[1].strip() if len(parts) > 1 else ""
-        if prefix:
-            rules.append((prefix, keep))
-    return rules
+        rows.append([c.strip() for c in line.split("\t")])
+    return rows
 
 
 def main() -> int:
@@ -36,8 +31,21 @@ def main() -> int:
         print(f"ERROR: 找不到 {src}", file=sys.stderr)
         return 2
 
-    map_rules = sorted(read_rules(pathlib.Path("packaging/map.tsv")), key=lambda x: -len(x[0]))
-    ex_rules = read_rules(pathlib.Path("packaging/exclude.txt"))
+    # map.tsv: 包名在前
+    map_rules = []
+    for cols in read_rows(pathlib.Path("packaging/map.tsv")):
+        if len(cols) >= 2 and cols[0] and cols[1].startswith("/"):
+            map_rules.append((cols[1], cols[0]))
+    map_rules.sort(key=lambda x: -len(x[0]))
+    if not map_rules:
+        print("::error::map.tsv 没解析出任何规则（列序应为 包名<TAB>路径前缀）", file=sys.stderr)
+        return 1
+
+    # exclude.txt: 前缀在前
+    ex_rules = []
+    for cols in read_rows(pathlib.Path("packaging/exclude.txt")):
+        if cols and cols[0].startswith("/"):
+            ex_rules.append((cols[0], cols[1] if len(cols) > 1 else ""))
 
     def excluded(path: str) -> bool:
         for prefix, keep in ex_rules:
@@ -66,7 +74,9 @@ def main() -> int:
         print(f"{len(items):5d}  {target}")
 
     total = sum(len(v) for v in groups.values())
-    print(f"合计 {total} 条 -> {len(groups)} 个包，排除 {dropped} 条系统级配置")
+    print(f"共 {len(map_rules)} 条前缀规则；合计 {total} 条 -> {len(groups)} 个包，排除 {dropped} 条系统级配置")
+    if len(groups) == 1:
+        print("::warning::只分出了 1 个包，map.tsv 很可能没生效")
     return 0
 
 
