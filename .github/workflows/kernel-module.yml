@@ -1,0 +1,72 @@
+name: kernel-module
+
+# 只编 sc8547_cp.ko 一个模块，给已经刷好的设备热替换用。
+# 整颗内核走 main.yml 的 build_target=kernel；那边也会应用 kernel/patches/，
+# 所以新镜像里的 .ko 天然带修复，这里只是省掉一次 40 分钟的全量编译。
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_ref:
+        description: '内核 commit（默认设备在用的 65fe223c）'
+        type: string
+        required: false
+        default: '65fe223c56b8c346bc9d0837f0c4a1a0781fc9ea'
+      expected_vermagic:
+        description: '期望 vermagic（设备 uname -r，默认 7.3.0-g65fe223c56b8-dirty）'
+        type: string
+        required: false
+        default: '7.3.0-g65fe223c56b8-dirty'
+  push:
+    paths:
+      - 'kernel/**'
+      - '.github/workflows/kernel-module.yml'
+
+env:
+  KERNEL_REPO: https://github.com/Osilvfe/linux.git
+
+jobs:
+  build-module:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 装编译依赖
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev kmod
+
+      - name: 编 sc8547_cp.ko
+        env:
+          KERNEL_REF: ${{ github.event.inputs.kernel_ref || '65fe223c56b8c346bc9d0837f0c4a1a0781fc9ea' }}
+          KVERMAGIC: ${{ github.event.inputs.expected_vermagic || '7.3.0-g65fe223c56b8-dirty' }}
+          WORK: /tmp/caihong-kernel
+        run: bash kernel/build_module.sh
+
+      - name: 汇总
+        if: always()
+        run: |
+          if [ -f kernel/out/sc8547_cp.ko.modinfo.txt ]; then
+            {
+              echo "### sc8547_cp.ko"
+              echo '```'
+              cat kernel/out/sc8547_cp.ko.modinfo.txt
+              echo '```'
+              echo ""
+              echo "装到设备："
+              echo '```'
+              echo 'sudo cp sc8547_cp.ko /lib/modules/$(uname -r)/kernel/drivers/power/supply/'
+              echo 'sudo depmod -a'
+              echo 'sudo modprobe -r sc8547_cp && sudo modprobe sc8547_cp'
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sc8547-cp-ko
+          path: kernel/out/sc8547_cp.ko*
+          if-no-files-found: error
+          retention-days: 30
