@@ -6,10 +6,14 @@ Installed-Size: 0
 Section: admin
 Priority: optional
 Depends: systemd, udev, kmod, e2fsprogs, network-manager, bluez,
- alsa-ucm-conf, iio-sensor-proxy, python3, polkitd, zstd, dosfstools, tuned
-Recommends: openssh-server
-Conflicts: power-profiles-daemon
+ alsa-ucm-conf, iio-sensor-proxy, python3, polkitd, zstd, dosfstools
+Recommends: openssh-server, tuned
 Description: OnePlus Pad Pro (caihong) device support, desktop-agnostic
  Udev rules, systemd units, CLI helpers and system configuration for the
  OnePlus Pad Pro (OPD2404 / SM8650). Contains nothing that depends on a
  specific desktop: safe to install alongside KDE Plasma or GNOME.
+ .
+ The power knob ships as a tuned profile (/etc/tuned/profiles/caihong),
+ but tuned itself is only a Recommends: plasma-desktop may pull
+ power-profiles-daemon, and hard-conflicting with it would make this
+ package uninstallable on a stock desktop image.

@@ -21,14 +21,12 @@ configure)
         systemctl enable "$u" >/dev/null 2>&1 || true
     done
 
-    # tuned 代替自编 power-profiles-daemon（两者抢 net.hadess.PowerProfiles）
+    # 自编 PPD 不再保留：只装 tuned profile，tuned 在就给个档位。
+    # 不去 disable power-profiles-daemon——plasma-desktop 可能靠它，抢过来会让桌面丢档位。
     if command -v tuned-adm >/dev/null 2>&1; then
-        tuned-adm profile caihong >/dev/null 2>&1 || true
         systemctl enable tuned >/dev/null 2>&1 || true
+        tuned-adm profile caihong >/dev/null 2>&1 || true
     fi
-
-    # PPD 已不在支持范围，存在则停掉（不强制卸，交给镜像脚本）
-    systemctl disable --now power-profiles-daemon >/dev/null 2>&1 || true
     ;;
 abort-upgrade|abort-remove|abort-deconfigure)
     ;;

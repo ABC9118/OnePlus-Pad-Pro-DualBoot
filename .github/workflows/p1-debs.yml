@@ -24,6 +24,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: p1-debs-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   TAG: ${{ inputs.tag || 'v0.2.0-2604-20261203-062727' }}
   VERSION: ${{ inputs.version || '0.1.0' }}
@@ -35,31 +39,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 腾出磁盘 + 装工具
+      # 不再 rm -rf 腾磁盘（runner 有 60 GB+，镜像解开 8 GB 装得下），
+      # 也不再 apt-get update：zstd/e2fsprogs/dpkg-dev 都是预装的，只补 simg2img。
+      - name: 只排 simg2img
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            zstd android-sdk-libsparse-utils e2fsprogs dpkg-dev
-          df -h /
+          set -e
+          df -h / | tail -1
+          command -v zstd >/dev/null || sudo apt-get install -y --no-install-recommends zstd
+          if ! command -v simg2img >/dev/null; then
+            sudo apt-get install -y --no-install-recommends android-sdk-libsparse-utils \
+              || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends android-sdk-libsparse-utils; }
+          fi
 
       - name: 取参考镜像
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -e
           mkdir -p dl
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern 'caihong-ubuntu26-rootfs.ext4.sparse.img.zst.part-*' --dir dl
-          cat dl/*.part-* > rootfs.zst
+          # 直接管道解压，不落盘一份完整的 .zst（省一次 2.5 GB 写+读）
+          cat dl/*.part-* | zstd -dcq -T0 > rootfs.sparse.img
           rm -rf dl
-          zstd -d -f rootfs.zst -o rootfs.sparse.img
-          rm -f rootfs.zst
           simg2img rootfs.sparse.img rootfs.raw
           rm -f rootfs.sparse.img
           du -h rootfs.raw
 
       - name: 挂载 + 算出要打包的清单
         run: |
+          set -e
           sudo mkdir -p /mnt/root
           sudo mount -o loop,ro rootfs.raw /mnt/root
           python3 tools/classify_files.py /mnt/root > manifest.tsv
@@ -73,54 +82,51 @@ jobs:
 
       - name: 组装 staging
         run: |
+          set -e
           # 镜像里有 0440 root:root 的文件（如 /etc/sudoers.d/90-ubuntu），普通用户读不了，所以走 sudo
           sudo python3 tools/make_tree.py /mnt/root staging
           sudo umount /mnt/root
           sudo chown -R "$(id -u):$(id -g)" staging
-          echo "--- staging 概况 ---"
-          du -sh staging/* | sort -h | tail -12
+          rm -f rootfs.raw
+          du -sh staging/* | sort -h | tail -6
 
-      - name: 出 deb
+      - name: 出 deb（4 路并行）
         run: |
           set -e
           mkdir -p dist
-          for d in packaging/*/; do
-            pkg=$(basename "$d")
-            [ -f "$d/DEBIAN/control" ] || continue
+          build_one() {
+            pkg=$(basename "$1")
+            [ -f "$1/DEBIAN/control" ] || return 0
             st="staging/$pkg"
             ver="$VERSION"
-            [ -f "$d/VERSION" ] && ver=$(cat "$d/VERSION")
+            [ -f "$1/VERSION" ] && ver=$(cat "$1/VERSION")
             sed -i "s|^Version:.*|Version: $ver|" "$st/DEBIAN/control"
             chmod 0755 "$st/DEBIAN"
             chmod 0644 "$st/DEBIAN/control"
-            for f in conffiles; do
-              [ -f "$st/DEBIAN/$f" ] && chmod 0644 "$st/DEBIAN/$f"
-            done
+            [ -f "$st/DEBIAN/conffiles" ] && chmod 0644 "$st/DEBIAN/conffiles"
             for f in preinst postinst prerm postrm; do
               [ -f "$st/DEBIAN/$f" ] && chmod 0755 "$st/DEBIAN/$f"
             done
-            dpkg-deb --root-owner-group --build "$st" "dist/${pkg}_${ver}_arm64.deb"
-          done
+            dpkg-deb --root-owner-group -Zxz --build "$st" "dist/${pkg}_${ver}_arm64.deb" >/dev/null
+          }
+          export -f build_one
+          export VERSION
+          ls -d packaging/*/ | xargs -P 4 -I{} bash -c 'build_one "$@"' _ {}
+          ls -1 dist | wc -l
 
       - name: 校验
         run: |
           set -e
           echo "=== 产物 ==="
-          ls -lh dist/
-          echo
-          printf "%-28s %-26s %8s %8s\n" 包 版本 文件数 大小
-          for f in dist/*.deb; do
+          printf "%-28s %-28s %8s %8s\n" 包 版本 文件数 大小
+          for f in $(ls dist/*.deb | sort); do
             n=$(dpkg-deb -c "$f" | grep -c '^-' || true)
-            printf "%-28s %-26s %8s %8s\n" \
+            printf "%-28s %-28s %8s %8s\n" \
               "$(dpkg-deb -f "$f" Package)" "$(dpkg-deb -f "$f" Version)" "$n" "$(du -h "$f" | cut -f1)"
           done
           echo
-          echo "=== 关键文件抽查 ==="
-          dpkg-deb -c dist/caihong-platform_*.deb | grep -E 'tuned/profiles' || true
-          echo "=== conffiles（platform）==="
-          dpkg-deb --ctrl-tarfile dist/caihong-platform_*.deb | tar -xO ./conffiles 2>/dev/null | head -12 || echo "无 conffiles"
-          echo "=== 依赖自检 ==="
-          dpkg-deb -f dist/caihong-kernel_*.deb Depends
+          dpkg-deb -c dist/caihong-platform_*.deb | grep -E 'tuned/profiles|udev/rules.d' | head -5 || true
+          dpkg-deb --ctrl-tarfile dist/caihong-platform_*.deb | tar -xO ./conffiles 2>/dev/null | wc -l
 
       - name: 上传
         uses: actions/upload-artifact@v4
