@@ -196,9 +196,30 @@ cp -f "${DEBS[@]}" "$ROOTFS/tmp/caihong-debs/"
 chroot "$ROOTFS" /bin/sh -c 'dpkg -i /tmp/caihong-debs/*.deb' || true
 chroot "$ROOTFS" apt-get -f install -y --no-install-recommends || { echo "[FATAL] 依赖补齐失败"; exit 1; }
 rm -rf "$ROOTFS/tmp/caihong-debs"
-for p in caihong-platform caihong-kernel caihong-sensors caihong-libcamera caihong-vaapi caihong-tools-qt caihong-im caihong-audio; do
-    chroot "$ROOTFS" dpkg -s "$p" >/dev/null 2>&1 || { echo "[FATAL] $p 没有装上"; exit 1; }
+# 硬断言：必须是 install ok installed。dpkg -s 对 unpacked/half-configured 也返回 0，
+# 只看退出码会漏掉「解包失败但残留 dpkg 记录」的包（#31 platform 覆盖冲突即如此）。
+REQUIRED_PKGS="caihong-platform caihong-kernel caihong-sensors caihong-libcamera caihong-vaapi caihong-tools-qt caihong-im caihong-audio"
+if [ "$CAIHONG_DESKTOP" = "kde" ]; then
+  REQUIRED_PKGS="$REQUIRED_PKGS caihong-kde caihong-desktop-kde caihong-boot"
+elif [ "$CAIHONG_DESKTOP" = "gnome" ]; then
+  REQUIRED_PKGS="$REQUIRED_PKGS caihong-gnome caihong-desktop-gnome caihong-boot"
+fi
+for p in $REQUIRED_PKGS; do
+  st=$(chroot "$ROOTFS" dpkg-query -W -f='${Status}' "$p" 2>/dev/null || true)
+  if [ "$st" != "install ok installed" ]; then
+    echo "[FATAL] $p 状态异常：'$st'（应为 install ok installed）"
+    chroot "$ROOTFS" dpkg -l | grep -E '^.[iHUF]' || true
+    exit 1
+  fi
 done
+# 任何残留 caihong 包处于非 installed 状态（unpacked/half-configured/config-files 等）都算装配失败
+BAD_CAIHONG=$(chroot "$ROOTFS" dpkg-query -W -f='${Package} ${Status}\n' 2>/dev/null \
+  | grep '^caihong-' | grep -v ' install ok installed$' || true)
+if [ -n "$BAD_CAIHONG" ]; then
+  echo "[FATAL] 存在未完成安装的 caihong 包："
+  echo "$BAD_CAIHONG"
+  exit 1
+fi
 
 # Ensure dynamic linker finds /usr/local/lib/caihong-ssc and /usr/local/lib
 cat << 'EOF' > "$ROOTFS/etc/ld.so.conf.d/caihong.conf"
