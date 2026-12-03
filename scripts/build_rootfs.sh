@@ -157,7 +157,7 @@ if [ ! -x "$ROOTFS/usr/bin/plasmashell" ]; then
         dolphin konsole kate kde-spectacle ark okular gwenview kcalc \
         xwayland xserver-xorg-core xserver-xorg-input-libinput \
         v4l-utils gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-        libgstreamer-plugins-base1.0-0 libevent-pthreads-2.1-7t64 libyuv0 libva2 \
+        libgstreamer-plugins-base1.0-0 libevent-2.1-7t64 libevent-pthreads-2.1-7t64 libyuv0 libva2 \
         libqt6widgets6 libqt6openglwidgets6 qt6-wayland libdw1t64 libunwind8 \
         libnotify-bin xdg-utils
 else
