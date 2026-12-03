@@ -1,0 +1,89 @@
+name: p0-classify
+
+# P0：拿已发布的 26.04 rootfs 镜像，算出“哪些文件不属于任何 apt 包”
+# 只读挂载，不改镜像；不编译任何东西。
+
+on:
+  push:
+    branches: [feat/deb-packaging]
+    paths:
+      - '.github/workflows/p0-classify.yml'
+      - 'tools/**'
+      - 'packaging/map.tsv'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要分析的 release tag'
+        required: true
+        default: 'v0.2.0-2604-20261203-062727'
+
+permissions:
+  contents: read
+
+jobs:
+  classify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      TAG: ${{ inputs.tag || 'v0.2.0-2604-20261203-062727' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 腾出磁盘（镜像解压后要几 GB）
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: 装工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd android-sdk-libsparse-utils e2fsprogs
+          command -v simg2img
+
+      - name: 下载 rootfs 分片
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dl
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'caihong-ubuntu26-rootfs.ext4.sparse.img.zst.part-*' --dir dl
+          ls -lh dl | head -5
+          echo "分片数: $(ls dl | wc -l)"
+
+      - name: 合并 + 解压
+        run: |
+          cat dl/caihong-ubuntu26-rootfs.ext4.sparse.img.zst.part-* > rootfs.zst
+          rm -rf dl
+          zstd -d -f rootfs.zst -o rootfs.sparse.img
+          rm -f rootfs.zst
+          ls -l rootfs.sparse.img
+
+      - name: sparse -> raw（输出保持稀疏，不占满磁盘）
+        run: |
+          simg2img rootfs.sparse.img rootfs.raw
+          rm -f rootfs.sparse.img
+          echo "--- 表观大小 / 实际占用 ---"
+          ls -l rootfs.raw
+          du -h rootfs.raw
+          df -h /
+
+      - name: 只读挂载 + 分类
+        run: |
+          sudo mkdir -p /mnt/root
+          sudo mount -o loop,ro rootfs.raw /mnt/root
+          echo "--- 顶部目录 ---"; ls /mnt/root | head -20
+          python3 tools/classify_files.py /mnt/root > manifest.tsv
+          awk -F'\t' '$1=="-" {print $2}' manifest.tsv | sort > unowned.txt
+          echo "总条目: $(wc -l < manifest.tsv)  无主文件: $(wc -l < unowned.txt)"
+          echo "--- 无主文件按顶层目录分组 ---"
+          sed 's|^/\([^/]*\).*|\1|' unowned.txt | sort | uniq -c | sort -rn | head -30
+          sudo umount /mnt/root
+
+      - name: 上传清单
+        uses: actions/upload-artifact@v4
+        with:
+          name: p0-manifest
+          path: |
+            manifest.tsv
+            unowned.txt
+          retention-days: 30
