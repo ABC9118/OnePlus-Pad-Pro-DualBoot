@@ -189,8 +189,9 @@ RULES_VERIFY = [
     ("plasmawayland.desktop", "plasma.desktop", 1),
     ("KDE Plasma 5.27 Wayland", "KDE Plasma 6 Wayland", 1),
     ("Ubuntu 24.04 Rootfs", "Ubuntu 26.04 Rootfs", 1),
-    # 断言里写死了 US，不改就会在 CI 报"regdom 未持久化"
-    ("ieee80211_regdom=US", "ieee80211_regdom=CN", 1),
+    # regdom 不放规则表：verify 那侧可能已经是 CN（上一轮就改了），也可能是 US。
+    # 用精确次数断言会在「已经是 CN」时命中 0 次直接 exit（run 47044799509 就这么挂的），
+    # 改成下面的幂等替换。
 ]
 
 RULES_PACK = [
@@ -201,6 +202,14 @@ RULES_PACK = [
 apply(build, RULES_BUILD)
 apply(verify, RULES_VERIFY)
 apply(pack, RULES_PACK)
+
+# regdom 幂等兜底：有 US 就换成 CN，已经 CN 就什么都不做
+_verify_text = verify.read_text(encoding="utf-8")
+_verify_new = _verify_text.replace("ieee80211_regdom=US", "ieee80211_regdom=CN")
+if _verify_new != _verify_text:
+    verify.write_text(_verify_new, encoding="utf-8")
+    print("[profile] verify: regdom US -> CN")
+
 print("[profile] 26.04 断言式改写完成")
 PY
 
