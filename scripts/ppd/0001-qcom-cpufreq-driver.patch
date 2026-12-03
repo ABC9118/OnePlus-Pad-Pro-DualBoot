@@ -63,7 +63,7 @@ index 0000000..76af7c4
 + * The mappings therefore are:
 + *
 + *  - power-saver: boost off, cap every policy at the highest frequency that
-+ *    is at most 70% of its non-boost maximum, and cap the GPU devfreq device
++ *    is at most 30% of its non-boost maximum, and cap the GPU devfreq device
 + *    at 50% of its maximum clock.
 + *  - balanced: boost off, full non-boost range and full GPU range. This is
 + *    the hardware's sustainable state and matches the default schedutil
@@ -77,7 +77,7 @@ index 0000000..76af7c4
 + * can still clamp it further.
 + *
 + * The two power-saver percentages can be overridden from the service
-+ * environment with PPD_QCOM_CPU_POWER_SAVER_PERCENT (default 70) and
++ * environment with PPD_QCOM_CPU_POWER_SAVER_PERCENT (default 30) and
 + * PPD_QCOM_GPU_POWER_SAVER_PERCENT (default 50). Values outside 10-100 are
 + * ignored with a warning.
 + */
@@ -100,7 +100,7 @@ index 0000000..76af7c4
 +/* Highest frequency usable in power-saver, as a percentage of the
 + * non-boost maximum of each policy.  Overridable through the systemd unit
 + * environment, see the packaging README. */
-+#define POWER_SAVER_PERCENT 70
++#define POWER_SAVER_PERCENT 30
 +
 +/* Highest GPU clock in power-saver, as a percentage of the GPU maximum. */
 +#define GPU_POWER_SAVER_PERCENT 50
