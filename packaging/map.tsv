@@ -1,7 +1,5 @@
 # 包归属映射（P0 产物，最长前缀优先，未命中一律归 caihong-platform）
 # 格式：包名<TAB>路径前缀
-# 注意：Ubuntu 已 usrmerge，/lib/modules 的实际真实路径是 /usr/lib/modules；
-#      两个前缀都写上，避免 os.walk 结果与预期对不上。
 
 caihong-kernel	/usr/lib/modules
 caihong-kernel	/lib/modules
@@ -11,15 +9,20 @@ caihong-kernel	/usr/share/caihong/kernel.json
 
 caihong-sensors	/var/lib/caihong-ssc
 caihong-sensors	/usr/local/lib/caihong-ssc
+caihong-sensors	/usr/local/libexec/caihong-ssc
 caihong-sensors	/usr/lib/libssc
 caihong-sensors	/usr/lib/aarch64-linux-gnu/libssc
-caihong-sensors	/usr/libexec/hexagonrpcd
 caihong-sensors	/usr/share/caihong/sensors
+
+caihong-fastrpc	/usr/lib/libcdsprpc
+caihong-fastrpc	/usr/lib/aarch64-linux-gnu/libcdsprpc
+caihong-fastrpc	/usr/lib/dsp
+caihong-fastrpc	/usr/share/caihong-npu
+caihong-fastrpc	/usr/lib/caihong-npu
+caihong-fastrpc	/usr/local/libexec/caihong-npu
 
 caihong-audio	/usr/share/alsa
 caihong-audio	/usr/local/bin/caihong-audio-route
-caihong-audio	/usr/share/pipewire
-caihong-audio	/usr/share/wireplumber
 caihong-audio	/etc/wireplumber
 
 caihong-vaapi	/usr/lib/dri/qcom_drv_video.so
@@ -33,14 +36,10 @@ caihong-libcamera	/usr/libexec/libcamera
 caihong-libcamera	/usr/bin/qcam
 caihong-libcamera	/usr/share/caihong/libcamera-build-info
 
-caihong-fastrpc	/usr/lib/libcdsprpc
-caihong-fastrpc	/usr/lib/aarch64-linux-gnu/libcdsprpc
-caihong-fastrpc	/usr/lib/dsp
-
 caihong-tools-qt	/usr/local/bin/caihong-charge-panel
 caihong-tools-qt	/usr/local/bin/caihong-flashlight-gui
-caihong-tools-qt	/usr/share/applications/caihong-charge.desktop
-caihong-tools-qt	/usr/share/applications/caihong-flashlight.desktop
+caihong-tools-qt	/usr/local/bin/caihong-control-center
+caihong-tools-qt	/usr/share/applications/caihong-
 
 caihong-kde	/etc/sddm.conf.d
 caihong-kde	/etc/xdg/kwalletrc
@@ -48,6 +47,8 @@ caihong-kde	/etc/xdg/plasma-nm
 caihong-kde	/etc/xdg/powerdevilrc
 caihong-kde	/usr/lib/aarch64-linux-gnu/qt6/plugins/powerdevil
 caihong-kde	/etc/skel/.config
+caihong-kde	/usr/share/plasma
 
 caihong-im	/usr/local/bin/caihong-im-auto
-caihong-im	/usr/local/bin/caihong-clean-pogo-kde
+caihong-im	/usr/local/bin/caihong-pen-rightclick.py
+caihong-im	/usr/local/sbin/caihong-clean-pogo-kde
