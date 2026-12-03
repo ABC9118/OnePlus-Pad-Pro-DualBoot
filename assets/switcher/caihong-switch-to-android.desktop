@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=切换到 Android
+Name[en]=Switch to Android
+Name[zh_CN]=切换到 Android
+Comment=把活动槽切到 A 并重启进入 ColorOS
+Comment[en]=Set the active slot to A and reboot into ColorOS
+Exec=pkexec /usr/local/bin/caihong-switch to-android
+Icon=system-reboot
+Terminal=false
+Categories=System;
+Keywords=switch;android;reboot;slot;切换;重启;双系统;

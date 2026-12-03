@@ -1,0 +1,8 @@
+// 允许本地活动会话用户免密切槽（控制中心的「切换到 Android」经 pkexec 调 caihong-switch）
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        action.lookup("program") == "/usr/local/bin/caihong-switch" &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

@@ -1,0 +1,78 @@
+#!/bin/sh
+# caihong-switch —— A/B 槽位切换（Linux → Android）
+#
+# 这台平板是标准 A/B 设备：ColorOS 在 slot A，Ubuntu 在 slot B。
+# Android 侧用 CaihongSwitcher.apk（同一套 qbootctl 源码）切到 slot B 进 Ubuntu；
+# Linux 侧用本脚本反向切回 slot A。槽位存在 GPT 的 bootcontrol 区，必须动 UFS，
+# 所以只有 root 能跑（polkit 规则 51-caihong-switch.rules 放行本地会话免密）。
+#
+# 用法：
+#   caihong-switch status                    看当前槽位和两个槽的标记
+#   caihong-switch to-android                切到 slot A 并重启（默认）
+#   caihong-switch to-android --no-reboot    只写槽位不重启（先验证再自己重启）
+#   caihong-switch mark-ok                   把当前槽标记为启动成功
+set -eu
+
+QBOOTCTL="${QBOOTCTL:-/usr/local/sbin/qbootctl}"
+
+die() { echo "caihong-switch: $*" >&2; exit 1; }
+
+[ "$(id -u)" = 0 ] || die "需要 root（槽位写在 GPT 里，普通用户改不了）"
+[ -x "$QBOOTCTL" ] || die "找不到 $QBOOTCTL，A/B 槽位控制不可用"
+
+# qbootctl -c 输出 "Current slot: b"
+current_slot() { "$QBOOTCTL" -c 2>/dev/null | sed -n 's/^Current slot: *//p'; }
+active_slot()  { "$QBOOTCTL" -a 2>/dev/null | sed -n 's/^Active slot: *//p'; }
+
+cmd_status() {
+    echo "当前运行槽：$(current_slot)"
+    echo "下次启动槽：$(active_slot)"
+    for s in a b; do
+        "$QBOOTCTL" -b "$s" 2>&1 | sed 's/^/  /'
+        "$QBOOTCTL" -n "$s" 2>&1 | sed 's/^/  /'
+    done
+    echo
+    echo "约定：slot a = ColorOS（Android），slot b = Ubuntu"
+}
+
+cmd_to_android() {
+    do_reboot=1
+    [ "${1:-}" = "--no-reboot" ] && do_reboot=0
+
+    before="$(current_slot)"
+    echo "当前：${before:-未知} → 目标：a (ColorOS)"
+
+    if [ "$before" = a ]; then
+        echo "已经在 slot a 上跑着，只差重启；仍然重写一次槽位保证一致。"
+    fi
+
+    "$QBOOTCTL" -s a || die "写 slot a 失败"
+
+    # 必须回读：GPT 被 UFS BSG 挡住时 qbootctl 会静默不写（要 -i 才强行写 GPT）。
+    after="$(active_slot)"
+    [ "$after" = a ] || die "写完后 active slot 还是 ${after:-空}，没真正写进去，已放弃重启"
+    echo "已写入：active slot = a"
+    sync
+
+    if [ "$do_reboot" = 1 ]; then
+        echo "3 秒后重启进入 ColorOS…（Ctrl+C 可中止）"
+        sleep 3
+        systemctl reboot
+    else
+        echo "未重启。确认无误后手动重启即可进 ColorOS。"
+    fi
+}
+
+cmd_mark_ok() {
+    "$QBOOTCTL" -m && echo "当前槽已标记为启动成功"
+}
+
+case "${1:-status}" in
+    status)     cmd_status ;;
+    to-android) shift; cmd_to_android "${1:-}" ;;
+    mark-ok)    cmd_mark_ok ;;
+    -h|--help|help)
+        sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+        ;;
+    *) die "不认识的子命令：$1（试试 status / to-android / mark-ok）" ;;
+esac

@@ -344,6 +344,38 @@ rm -f "$ROOTFS/usr/share/applications/caihong-charge.desktop" \
       "$ROOTFS/home/ubuntu/Desktop/caihong-flashlight.desktop" \
       "$ROOTFS/home/ubuntu/Desktop/caihong-switch-to-android.desktop"
 
+# 5.7a2 双系统互切：Linux -> Android（slot A）
+#   Android 侧是 CaihongSwitcher.apk 切到 slot B；Linux 侧就用这条命令切回 slot A。
+#   桌面入口我们自己装一份（上游 archlinuxarm 树里那份 Exec 不确定，覆盖掉更安全），
+#   控制中心的「切换到 Android」也是 gio launch 这个 .desktop。
+install -m 0755 "$WORKSPACE/assets/switcher/caihong-switch" \
+    "$ROOTFS/usr/local/bin/caihong-switch"
+install -d -m 0755 "$ROOTFS/usr/share/polkit-1/rules.d"
+install -m 0644 "$WORKSPACE/assets/switcher/51-caihong-switch.rules" \
+    "$ROOTFS/usr/share/polkit-1/rules.d/51-caihong-switch.rules"
+install -m 0644 "$WORKSPACE/assets/switcher/caihong-switch-to-android.desktop" \
+    "$ROOTFS/usr/share/applications/caihong-switch-to-android.desktop"
+
+# 每次开机把当前槽标成 successful。不做这件事，A/B 的 bootcontrol 会一直认为
+# Linux 槽「未验证成功」，几次之后 ABL 就把它标 unbootable，只能 fastboot 救回来。
+cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-boot-mark.service"
+[Unit]
+Description=Mark the current A/B slot as boot successful
+ConditionPathExists=/usr/local/sbin/qbootctl
+
+[Service]
+Type=oneshot
+# UFS BSG 写 GPT 偶发失败不该拖累开机
+ExecStart=/bin/sh -c '/usr/local/sbin/qbootctl -m || true'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+chmod 644 "$ROOTFS/etc/systemd/system/caihong-boot-mark.service"
+ln -sf /etc/systemd/system/caihong-boot-mark.service \
+    "$ROOTFS/etc/systemd/system/multi-user.target.wants/caihong-boot-mark.service"
+
 install -d -m 0755 "$ROOTFS/etc/xdg/fcitx5/conf"
 install -m 0644 "$WORKSPACE/assets/fcitx5/classicui.conf" \
     "$ROOTFS/etc/xdg/fcitx5/conf/classicui.conf"
