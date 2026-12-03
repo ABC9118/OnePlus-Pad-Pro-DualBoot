@@ -4,10 +4,11 @@
 用法： ./tools/make_tree.py <rootfs 挂载点> <输出目录，如 staging>
 
 规则：
-  - DEBIAN/ 整份拷入（必须存在，否则跳过该目录）
+  - DEBIAN/ 整份拷入（必须有 control，否则跳过该目录）
   - lists/<pkg>.lst 里的路径逐个从 rootfs 拷入，保留软链与权限
   - tree/ 覆盖在最后（手写文件优先）
-  - DEBIAN/conffiles 自动生成：扫 staging/<pkg>/etc 下的全部文件
+  - DEBIAN/conffiles 自动生成：只收 /etc 下的普通文件，软链不算
+    （dpkg 对 conffile 要求是 plain file，扫到软链会报 “not a plain file” 并忽略）
 """
 import os
 import pathlib
@@ -20,6 +21,8 @@ def copy_path(src: pathlib.Path, dst: pathlib.Path) -> None:
     if src.is_symlink():
         if dst.is_symlink() or dst.exists():
             dst.unlink()
+        elif dst.parent.exists() and dst.is_dir():
+            shutil.rmtree(dst)
         dst.symlink_to(os.readlink(src))
     else:
         shutil.copy2(src, dst, follow_symlinks=False)
@@ -74,6 +77,8 @@ def main() -> int:
             for dirpath, _, files in os.walk(etc):
                 for name in files:
                     full = pathlib.Path(dirpath) / name
+                    if full.is_symlink() or not full.is_file():
+                        continue
                     conffiles.append("/" + str(full.relative_to(st)))
             if conffiles:
                 (st / "DEBIAN" / "conffiles").write_text("\n".join(sorted(conffiles)) + "\n")
