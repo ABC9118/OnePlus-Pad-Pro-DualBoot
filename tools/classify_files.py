@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""列出 rootfs 里不属于任何发行版包的文件，输出 TSV：归属包<TAB>路径
+"""列出 rootfs 里不属于任何发行版包的文件
+
+输出 TSV：归属包<TAB>路径<TAB>类型
+  类型: f 普通文件；l:<指向> 符号链接
 
 用法： ./tools/classify_files.py <rootfs 挂载点> > manifest.tsv
 
-判定依据：/var/lib/dpkg/info/*.list 里列的绝对路径即“被包拥有”。
-注意不要跟随符号链接，也不进入内核拟文件系统。
+为什么带类型：update-alternatives 会在 /usr/bin、/usr/lib 下造大量软链（sudo、
+libblas.so.3 ...），这些软链不在任何 .list 里，但真文件属于包，必须当伪类排掉。
+只靠路径文本分不出软链，只能在这里 lstat 时就标出来。
 """
 import os
 import pathlib
@@ -53,8 +57,17 @@ def main() -> int:
             dirnames[:] = []
             continue
         for name in filenames:
-            rel = "/" + os.path.relpath(os.path.join(dirpath, name), root)
-            print(f"{owned.get(rel, '-')}\t{rel}")
+            full = os.path.join(dirpath, name)
+            rel = "/" + os.path.relpath(full, root)
+            if os.path.islink(full):
+                try:
+                    target = os.readlink(full)
+                except OSError:
+                    target = "?"
+                kind = f"l:{target}"
+            else:
+                kind = "f"
+            print(f"{owned.get(rel, '-')}\t{rel}\t{kind}")
     return 0
 
 
