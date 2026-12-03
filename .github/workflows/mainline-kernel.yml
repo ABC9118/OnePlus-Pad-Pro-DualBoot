@@ -15,7 +15,7 @@ on:
         required: false
         default: ''
       build_modules:
-        description: '同时编译模块（boot 里 ramdisk=0，模块进不去，先别开）'
+        description: '同时编译模块'
         type: boolean
         default: false
 
@@ -79,32 +79,29 @@ jobs:
       - name: Configure
         run: |
           cd kernel/linux
-          if [ -f arch/arm64/configs/caihong_defconfig ]; then
+          if [ -f ../config/caihong-known-good.txt ]; then
+            echo "使用仓库内已知可用配置 kernel/config/caihong-known-good.txt"
+            cp ../config/caihong-known-good.txt arch/arm64/configs/caihong_defconfig
             make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- caihong_defconfig
+            ./scripts/config --file .config \
+              -e CONFIG_DRM -e CONFIG_DRM_MSM \
+              -e CONFIG_DRM_PANEL_NOVATEK_NT36532 \
+              -e CONFIG_BACKLIGHT_KTZ8866
           elif [ -f arch/arm64/configs/lapis_defconfig ]; then
+            echo "未找到已知可用配置，退回 lapis_defconfig"
             make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- lapis_defconfig
+            ./scripts/config --file .config \
+              -e CONFIG_DRM -e CONFIG_DRM_MSM \
+              -e CONFIG_DRM_PANEL_NOVATEK_NT36532 \
+              -e CONFIG_BACKLIGHT_KTZ8866 \
+              -e CONFIG_TOUCHSCREEN_NT36532E \
+              -e CONFIG_CHARGER_SC8547_CAIHONG \
+              -e CONFIG_KEYBOARD_ONEPLUS_POGO
           else
             make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
           fi
-          ./scripts/config --file .config \
-            -e CONFIG_DRM -e CONFIG_DRM_MSM \
-            -e CONFIG_DRM_PANEL_NOVATEK_NT36532 \
-            -e CONFIG_BACKLIGHT_KTZ8866 -e CONFIG_BACKLIGHT_CLASS_DEVICE \
-            -e CONFIG_TOUCHSCREEN_NT36532E \
-            -e CONFIG_BATTERY_QCOM_BATTMGR -e CONFIG_BATTERY_QCOM_BATTMGR_CAIHONG \
-            -e CONFIG_CHARGER_SC8547_CAIHONG -e CONFIG_CHARGER_CAIHONG_PEN \
-            -e CONFIG_KEYBOARD_ONEPLUS_POGO \
-            -e CONFIG_SND_SOC_AW88261 -e CONFIG_SND_SOC \
-            -e CONFIG_SCSI_UFSHCD -e CONFIG_SCSI_UFS_QCOM -e CONFIG_SCSI_UFS_BSG \
-            -e CONFIG_PHY_QCOM_QMP -e CONFIG_PHY_QCOM_EUSB2_REPEATER \
-            -e CONFIG_TYPEC -e CONFIG_TYPEC_UCSI -e CONFIG_UCSI_PMIC_GLINK \
-            -e CONFIG_TYPEC_MUX_WCD939X_USBSS \
-            -e CONFIG_USB_DWC3 -e CONFIG_PINCTRL_SM8650_LPASS_LPI \
-            -e CONFIG_QCOM_CLK_RPMH -e CONFIG_QCOM_RPMHPD -e CONFIG_QCOM_LLCC \
-            -e CONFIG_SERIAL_QCOM_GENI -e CONFIG_SERIAL_QCOM_GENI_CONSOLE \
-            -e CONFIG_EXT4_FS -e CONFIG_DEVTMPFS -e CONFIG_DEVTMPFS_MOUNT
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
-          grep -E 'CONFIG_DRM_PANEL_NOVATEK_NT36532|CONFIG_BACKLIGHT_KTZ8866|CONFIG_TOUCHSCREEN_NT36532E|CONFIG_CHARGER_SC8547_CAIHONG|CONFIG_KEYBOARD_ONEPLUS_POGO|CONFIG_SND_SOC_AW88261|CONFIG_DRM_MSM|CONFIG_SCSI_UFS_QCOM' .config | tee ../config-check.txt
+          grep -E 'CONFIG_DRM_MSM=|CONFIG_DRM_PANEL_NOVATEK_NT36532|CONFIG_BACKLIGHT_KTZ8866|CONFIG_SCSI_UFS_QCOM|CONFIG_ARM64_4K_PAGES|CONFIG_ARM64_VA_BITS|CONFIG_RANDOMIZE_BASE|CONFIG_MODULES=' .config | tee ../config-check.txt
 
       - name: Build Image + dtbs
         run: |
@@ -129,8 +126,6 @@ jobs:
           { echo "kernel: $(cat kernel/linux.commit)"; echo "repo: ${{ inputs.kernel_repo }}"; echo "ref: ${{ inputs.kernel_ref }}"; } > "$out/build-info.txt"
           sha256sum "$out"/Image "$out"/*.dtb 2>/dev/null | tee -a "$out/build-info.txt" || true
           ls -lh "$out"
-          sz=$(stat -c%s "$out/Image" 2>/dev/null || echo 0)
-          if [ "$sz" -gt 150000000 ]; then echo "::warning::Image 超过 150MB"; fi
 
       - name: Upload
         uses: actions/upload-artifact@v4
