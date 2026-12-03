@@ -496,6 +496,9 @@ jobs:
         run: |
           set -o pipefail
           if [ "${{ inputs.rootfs_engine }}" = "deb" ]; then
+            # pack_rootfs.sh 是生成物（tools/make_pack_script.py），不单独入库，这里现生成
+            python3 tools/make_pack_script.py
+            bash -n scripts/pack_rootfs.sh
             sudo -E bash scripts/pack_rootfs.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
           else
             sudo -E ARCH_RAW=/var/cache/arch.raw.img \
