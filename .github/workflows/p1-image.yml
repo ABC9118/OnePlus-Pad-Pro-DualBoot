@@ -129,8 +129,9 @@ jobs:
           echo "==== 关键路径存在性（新镜像） ====" | tee -a diff.txt
           for p in /usr/local/sbin/caihong-flashlight /usr/lib/modules/7.3.0-g65fe223c56b8-dirty \
                    /var/lib/caihong-ssc/root /etc/tuned/profiles/caihong/tuned.conf \
-                   /usr/lib/libcamera /usr/local/libexec/caihong-ssc/hexagonrpcd \
-                   /usr/lib/dri/qcom_drv_video.so /usr/bin/qcam /etc/sddm.conf.d/caihong-kde.conf; do
+                   /usr/lib/aarch64-linux-gnu/libcamera /usr/local/libexec/caihong-ssc/hexagonrpcd \
+                   /usr/lib/aarch64-linux-gnu/dri/qcom_drv_video.so /usr/bin/qcam \
+                   /etc/sddm.conf.d/caihong-kde.conf; do
             if sudo test -e "/var/cache/ubuntu_kde_build$p"; then echo "OK   $p"; else echo "MISS $p"; fi
           done | tee -a diff.txt
           cat diff.txt

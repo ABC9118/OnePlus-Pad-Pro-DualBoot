@@ -12,7 +12,6 @@ on:
     branches: [feat/deb-packaging]
     paths:
       - '.github/workflows/p1-pack.yml'
-      - 'tools/make_pack_script.py'
       - 'scripts/p26/**'
 
 permissions:
@@ -75,12 +74,12 @@ jobs:
       - name: 克隆平台仓库（pack 阶段用它的 rootfs/archlinuxarm 作随包文件来源）
         run: git clone --depth=1 "$PLATFORM_REPO" caihong-linux-rootfs
 
-      - name: 生成 pack 脚本并自检
+      - name: 自检装配与打包脚本
         run: |
           set -e
-          python3 tools/make_pack_script.py
           bash -n scripts/build_rootfs.sh
           bash -n scripts/pack_rootfs.sh
+          bash -n scripts/p26/pack_and_verify.sh
 
       - name: 装配（dpkg）
         run: |

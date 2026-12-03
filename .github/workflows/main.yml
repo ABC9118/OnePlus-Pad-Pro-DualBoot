@@ -501,13 +501,12 @@ jobs:
         run: |
           set -o pipefail
           if [ "${{ inputs.rootfs_engine }}" = "deb" ]; then
-            # pack_rootfs.sh 是生成物（tools/make_pack_script.py），不单独入库，这里现生成
-            python3 tools/make_pack_script.py
+            # pack_rootfs.sh 已入库（薄入口，exec scripts/p26/pack_and_verify.sh）
             bash -n scripts/pack_rootfs.sh
             sudo -E bash scripts/pack_rootfs.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
           else
             sudo -E ARCH_RAW=/var/cache/arch.raw.img \
-              bash scripts/fast_pack_and_verify.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
+              bash scripts/legacy/fast_pack_and_verify.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
           fi
 
       - name: Compress and split release assets
