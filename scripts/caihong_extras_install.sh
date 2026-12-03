@@ -347,6 +347,61 @@ EOF
 chmod 0644 "$ROOTFS/etc/xdg/powerdevilrc"
 
 # ------------------------------------------------------------ 1g RTC 回写
+# 26.04 的 ports 源里没有 util-linux-extra，/usr/sbin/hwclock 根本不存在：
+# 设备上 ExecStart 实测 status=203/EXEC，服务每次开机 failed，RTC 一直停在 1970。
+# 这里不再依赖 hwclock，直接走 RTC_SET_TIME ioctl（_IOW('p', 0x0a, 36)）。
+# RTC 按 UTC 写，与 timedatectl 的 "RTC in local TZ: no" 一致。
+cat << 'PYEOF' > "$ROOTFS/usr/local/bin/caihong-rtc-write"
+#!/usr/bin/env python3
+"""把系统时间写入 /dev/rtc0，不依赖 util-linux 的 hwclock。"""
+
+import fcntl
+import os
+import struct
+import sys
+import time
+
+# _IOW('p', 0x0a, struct rtc_time) / _IOR('p', 0x09, struct rtc_time)
+RTC_SET_TIME = 0x4024700A
+RTC_GET_TIME = 0x80247009
+RTC_NODE = "/dev/rtc0"
+# struct rtc_time: sec, min, hour, mday, mon, year, wday, yday, isdst
+RTC_TIME_FMT = "9i"
+
+
+def pack_now():
+    t = time.gmtime()
+    return t, struct.pack(RTC_TIME_FMT, t.tm_sec, t.tm_min, t.tm_hour,
+                          t.tm_mday, t.tm_mon, t.tm_year,
+                          t.tm_wday, t.tm_yday, 0)
+
+
+def main():
+    t, buf = pack_now()
+    if t.tm_year < 2025:
+        print("caihong-rtc-write: 系统时间还没同步，跳过", file=sys.stderr)
+        return 0
+    if not os.path.exists(RTC_NODE):
+        print(f"caihong-rtc-write: {RTC_NODE} 不存在", file=sys.stderr)
+        return 1
+
+    fd = os.open(RTC_NODE, os.O_RDONLY)
+    try:
+        fcntl.ioctl(fd, RTC_SET_TIME, buf)
+        back = struct.unpack(RTC_TIME_FMT, fcntl.ioctl(fd, RTC_GET_TIME, b"\0" * 36))
+    finally:
+        os.close(fd)
+
+    print("caihong-rtc-write: RTC <- {:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d} UTC"
+          .format(back[5], back[4], back[3], back[2], back[1], back[0]))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+PYEOF
+chmod 0755 "$ROOTFS/usr/local/bin/caihong-rtc-write"
+
 cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-rtc-sync.service"
 [Unit]
 Description=Write system clock to RTC once time is synced
@@ -359,7 +414,7 @@ Type=oneshot
 # 改成定时器：开机 60 s 后在后台写，完全退出启动事务。
 # 年份校验替代原来的 sleep：系统时间还停在 1970 时直接跳过，不写坏 RTC。
 ExecStartPre=/bin/sh -c 'test "$(date +%Y)" -ge 2025'
-ExecStart=/usr/sbin/hwclock --systohc
+ExecStart=/usr/local/bin/caihong-rtc-write
 EOF
 
 cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-rtc-sync.timer"
