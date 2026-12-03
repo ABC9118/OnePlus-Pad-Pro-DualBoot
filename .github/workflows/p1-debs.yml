@@ -65,6 +65,15 @@ jobs:
           simg2img rootfs.sparse.img rootfs.raw
           rm -f rootfs.sparse.img
           du -h rootfs.raw
+          # 关键：deb 装配线不编内核，boot 镜像必须与 caihong-kernel 来自同一个 tag，
+          # 否则 boot 里的内核和 rootfs 的 /lib/modules 不是同一次构建（vermagic 不同），
+          # 面板/DRM 模块加载失败，现象就是"只有背光、没有图像"。
+          mkdir -p dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'caihong-boot-linux.img' --dir dist
+          test -s dist/caihong-boot-linux.img || {
+            echo "::error::$TAG 里没有 caihong-boot-linux.img，deb 线无法保证内核与模块同源"; exit 1; }
+          ls -lh dist/caihong-boot-linux.img
 
       - name: 挂载 + 算出要打包的清单
         run: |
@@ -132,5 +141,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: caihong-debs
-          path: dist/*.deb
+          path: |
+            dist/*.deb
+            dist/caihong-boot-linux.img
           retention-days: 30
