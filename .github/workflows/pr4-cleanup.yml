@@ -1,8 +1,7 @@
 name: pr4-cleanup
 
-# 一次性清理（③）：应用 main.yml/p0-classify 改造补丁，删除已迁至 caihong-debs 仓的
-# packaging/、.github/workflows/p1-debs.yml，以及与 caihong-known-good.txt 逐字节重复的 config-running.txt。
-# 跑完本 workflow 后会被手动删除。
+# 一次性清理（③）：删除已迁至 caihong-debs 仓的 packaging/、.github/workflows/p1-debs.yml，
+# 以及与 caihong-known-good.txt 逐字节重复的 config-running.txt。跑完即删本文件。
 on:
   workflow_dispatch:
 
@@ -17,113 +16,13 @@ jobs:
         with:
           ref: feat/deb-packaging
           fetch-depth: 0
-      - name: Apply patch and remove migrated files
+      - name: Remove migrated files
         run: |
           set -euo pipefail
-          cat > /tmp/pr4.patch <<'PATCHEOF'
-          diff --git a/.github/workflows/main.yml b/.github/workflows/main.yml
-          index 98efd7f..7bcf337 100644
-          --- a/.github/workflows/main.yml
-          +++ b/.github/workflows/main.yml
-          @@ -48,6 +48,11 @@ on:
-                   type: string
-                   required: false
-                   default: ''
-          +      debs_tag:
-          +        description: 'deb 引擎取包的 caihong-debs Release tag（如 apt-0.20261204.2）；留空取最新 apt-* Release'
-          +        type: string
-          +        required: false
-          +        default: ''
-                 user_password:
-                   description: '普通账号 ubuntu 的密码；留空 = ubuntu（⚠ 明文记录在 run 页面，建议用一次性密码，进系统后再改）'
-                   type: string
-          @@ -420,37 +425,39 @@ jobs:
-                     echo "基础 tarball \`$BASE\`" >> "$GITHUB_STEP_SUMMARY"
-                     ls -lh "deploy/rootfs/$BASE"
-           
-          -      - name: Fetch caihong debs
-          +      - name: Fetch caihong debs from caihong-debs Release
-                   if: inputs.rootfs_engine == 'deb'
-                   env:
-                     GH_TOKEN: ${{ github.token }}
-          +          DEBS_REPO: ABC9118/caihong-debs
-          +          DEBS_TAG: ${{ inputs.debs_tag }}
-                   run: |
-                     set -euo pipefail
-          -          # 取最近一次 p1-debs 产出的 caihong-debs（优先同分支），deb 模式不再自己编包
-          -          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=caihong-debs&per_page=100" > /tmp/arts.json
-          -          export BR="$GITHUB_REF_NAME"
-          -          RID="$(jq -r '
-          -            [ .artifacts[] | select(.expired == false) ]
-          -            | sort_by(.created_at) | reverse
-          -            | ([ .[] | select(.workflow_run.head_branch == env.BR) ][0] // .[0])
-          -            | if . == null then "" else .workflow_run.id end
-          -          ' /tmp/arts.json)"
-          -          [ -n "$RID" ] || { echo "::error::没有未过期的 caihong-debs artifact，先跑一次 p1-debs"; exit 1; }
-          -          gh run download "$RID" -n caihong-debs -D dist
-          -          # boot 镜像必须与 caihong-kernel 同 tag：deb 线自己不编内核，
-          -          # 拿别的 boot（比如上一版 legacy 的）配这套模块树，面板驱动会加载失败 → 只有背光。
-          +          # deb 包与 boot 镜像统一由 debs 仓 ABC9118/caihong-debs 的 Release 发布
-          +          # （build-debs.yml）。debs_tag 留空时取最新一个 apt-* Release。
-          +          if [ -n "$DEBS_TAG" ]; then
-          +            TAG="$DEBS_TAG"
-          +          else
-          +            TAG="$(gh release list --repo "$DEBS_REPO" --limit 1 --json tagName --jq '.[0].tagName')"
-          +          fi
-          +          [ -n "$TAG" ] || { echo "::error::取不到 $DEBS_REPO 的 Release，先在 debs 仓跑 build-debs"; exit 1; }
-          +          echo "从 $DEBS_REPO Release $TAG 取 deb + boot 镜像"
-          +          mkdir -p dist deploy/boot
-          +          gh release download "$TAG" --repo "$DEBS_REPO" --pattern '*.deb' --dir dist
-          +          gh release download "$TAG" --repo "$DEBS_REPO" --pattern 'caihong-boot-linux.img' --dir dist
-          +          # boot 镜像必须与 caihong-kernel 同 Release：deb 线自己不编内核，
-          +          # 拿别的 boot 配这套模块树，面板驱动会加载失败 → 只有背光。
-                     test -s dist/caihong-boot-linux.img || {
-          -            echo "::error::caihong-debs 里没有 caihong-boot-linux.img（该 artifact 由旧 p1-debs 产出，需重跑 p1-debs）"
-          +            echo "::error::$TAG 里没有 caihong-boot-linux.img（build-debs 需把它作为 Release 资产上传）"
-                       exit 1
-                     }
-          -          mkdir -p deploy/boot
-                     cp -f dist/caihong-boot-linux.img deploy/boot/caihong-boot-linux.img
-                     echo "boot 镜像与内核包同源：$(ls -lh deploy/boot/caihong-boot-linux.img | awk '{print $5}')"
-          -          echo "deb 来源 run: $RID，共 $(ls -1 dist/*.deb | wc -l) 个包"
-          +          echo "deb 来源 Release: $TAG，共 $(ls -1 dist/*.deb | wc -l) 个包"
-                     {
-                       echo "### rootfs 装配方式"
-                       echo
-          -            echo "\`deb\`（dpkg 装配，包来自 run \`$RID\`，共 $(ls -1 dist/*.deb | wc -l) 个）"
-          +            echo "\`deb\`（dpkg 装配，包来自 $DEBS_REPO Release \`$TAG\`，共 $(ls -1 dist/*.deb | wc -l) 个）"
-                     } >> "$GITHUB_STEP_SUMMARY"
-           
-                 - name: Build KDE Plasma rootfs
-          diff --git a/.github/workflows/p0-classify.yml b/.github/workflows/p0-classify.yml
-          index 66c879e..d0662b2 100644
-          --- a/.github/workflows/p0-classify.yml
-          +++ b/.github/workflows/p0-classify.yml
-          @@ -8,6 +8,10 @@ name: p0-classify
-           #   residue.txt       pyc/mime/ssl/缓存等生成物
-           #   image-stage.txt   由镜像脚本或 postinst 写入的系统文件
-           #   pkg-estimate.txt  按 packaging/map.tsv 预估每个包收到多少文件
-          +#
-          +# 注意：packaging/ 已整体迁至 ABC9118/caihong-debs 仓（build-debs.yml），
-          +# 本 workflow 是 P0 一次性分析，仅保留 tools/ 分类脚本作历史参考；
-          +# 不再监听 packaging/ 路径，手动 workflow_dispatch 运行时 map.tsv 已不存在。
-           
-           on:
-             push:
-          @@ -15,7 +19,6 @@ on:
-               paths:
-                 - '.github/workflows/p0-classify.yml'
-                 - 'tools/**'
-          -      - 'packaging/map.tsv'
-             workflow_dispatch:
-               inputs:
-                 tag:
-          PATCHEOF
-          git apply --index /tmp/pr4.patch
           git rm -r --quiet packaging
           git rm --quiet .github/workflows/p1-debs.yml
           git rm --quiet config-running.txt
           git config user.name "caihong-bot"
           git config user.email "bot@users.noreply.github.com"
-          git commit -m "chore(pr4): remove packaging/ and p1-debs (moved to caihong-debs); fetch debs from B Release"
+          git commit -m "chore(pr4): remove packaging/ and p1-debs (moved to caihong-debs); drop duplicate config-running.txt"
           git push origin feat/deb-packaging
