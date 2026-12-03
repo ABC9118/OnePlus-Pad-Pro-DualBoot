@@ -648,6 +648,47 @@ EOF
 chmod 0644 "$ROOTFS/etc/systemd/system/caihong-rtc-sync.service" \
           "$ROOTFS/etc/systemd/system/caihong-rtc-sync.timer"
 
+# ------------------------------------------------- 1j fcitx5 开机自启（兜底）
+# 现象：进桌面后 fcitx5 不在，必须自己从菜单点一次才能打中文。
+# 原因：我们删掉了上游的 org.fcitx.Fcitx5.desktop，改成指望 KWin 的
+#       [Wayland] InputMethod 去 spawn。但 KWin 只 spawn 列表里的那一个进程，
+#       且它读的是 ~/.config/kwinrc；只要那份 kwinrc 没落地（新用户 / 被
+#       caihong-im-auto 改坏 / 换桌面），就没有任何东西去拉 fcitx5。
+# 做法：放一个系统级 autostart 兜底。KWin 真起了也不会重复 —— fcitx5 第二次
+#       带 --replace 上来会把前一个替换掉，只留一份。
+mkdir -p "$ROOTFS/etc/xdg/autostart"
+cat << 'EOF' > "$ROOTFS/etc/xdg/autostart/caihong-fcitx5.desktop"
+[Desktop Entry]
+Type=Application
+Name=Fcitx 5
+Comment=Caihong: 输入法兜底自启（KWin InputMethod 没起时也能用）
+Exec=/usr/bin/fcitx5 -d --replace
+Icon=fcitx
+Terminal=false
+NoDisplay=true
+X-KDE-autostart-after=panel
+X-KDE-autostart-phase=2
+X-KDE-StartupNotify=false
+EOF
+chmod 0644 "$ROOTFS/etc/xdg/autostart/caihong-fcitx5.desktop"
+
+# 环境变量：user 级那份是 build_rootfs.sh 写的；系统级再补一份，防止新用户/换桌面时缺
+if [ ! -f "$ROOTFS/etc/environment.d/10-fcitx5.conf" ]; then
+    mkdir -p "$ROOTFS/etc/environment.d"
+    cat << 'EOF' > "$ROOTFS/etc/environment.d/10-fcitx5.conf"
+QT_IM_MODULE=fcitx
+GTK_IM_MODULE=fcitx
+XMODIFIERS=@im=fcitx
+EOF
+    chmod 0644 "$ROOTFS/etc/environment.d/10-fcitx5.conf"
+fi
+
+# im-config：X11 会话与非 KDE 应用认这一套（内容就一行 run_im fcitx5）
+if [ ! -f "$ROOTFS/home/ubuntu/.xinputrc" ]; then
+    printf 'run_im fcitx5\n' > "$ROOTFS/home/ubuntu/.xinputrc"
+    chmod 0644 "$ROOTFS/home/ubuntu/.xinputrc"
+fi
+
 mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
 for u in caihong-pen-button.service caihong-backlight-default.service caihong-powerkey.service; do
     ln -sf "/etc/systemd/system/$u" "$ROOTFS/etc/systemd/system/multi-user.target.wants/$u"
@@ -656,4 +697,4 @@ done
 # 写进去只会拿到 ENODEV，而系统时间每次开机都由网络校时，写 RTC 没有实际收益。
 # unit 与脚本仍然留在镜像里，将来内核补上 set_time 只需重新启用这个软链。
 
-echo "[extras] 笔杆键 / 背光默认 / powerdevilrc / 电源键熄屏 / libcanberra-pulse / RTC 已铺入 $ROOTFS"
+echo "[extras] 笔杆键 / 背光默认 / powerdevilrc / 电源键熄屏 / libcanberra-pulse / fcitx5 自启 / RTC 已铺入 $ROOTFS"
