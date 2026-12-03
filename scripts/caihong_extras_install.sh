@@ -75,6 +75,7 @@ SYN_REPORT = 0
 ABS_X, ABS_Y, ABS_PRESSURE = 0, 1, 24
 BTN_TOOL_PEN, BTN_TOUCH, BTN_STYLUS = 320, 330, 331
 BTN_RIGHT = 273          # 直接发右键，省掉 KWin 里 331->BTN_RIGHT 的重映射
+BTN_STYLUS2 = 332
 INPUT_PROP_DIRECT = 1
 KEY_F20 = 191
 
@@ -120,16 +121,26 @@ def ev_abs_range(path, code):
 
 
 def find_devices():
+    """找笔尖设备与笔杆键设备。
+
+    笔杆键不一定单独出现：蓝牙笔连上时是一个设备（KEY_F20），
+    但也有固件把侧键合成到数位板自己的 BTN_STYLUS/BTN_STYLUS2 上。
+    这里两个都认，找不到单独按键设备就退回笔尖设备本身。
+    """
     pen = btn = None
     for name in sorted(os.listdir("/dev/input")):
         if not name.startswith("event"):
             continue
         path = "/dev/input/" + name
         nm = ev_name(path) or ""
-        if PEN_NAME_HINT in nm and pen is None:
-            pen = path
-        elif nm == BTN_NAME_HINT and btn is None:
-            btn = path
+        if VIRTUAL_NAME in nm:
+            continue                      # 别把自己的合成设备当成输入源
+        if PEN_NAME_HINT in nm:
+            pen = pen or path
+        elif BTN_NAME_HINT in nm or "Stylus" in nm or "stylus" in nm:
+            btn = btn or path
+    if btn is None:
+        btn = pen                        # 退回 BTN_STYLUS 路径
     return pen, btn
 
 
@@ -219,11 +230,13 @@ class TabletEmitter:
 
 
 def main():
-    pen, btn = find_devices()
-    if not pen:
-        sys.exit(f"找不到笔尖设备 ({PEN_NAME_HINT})")
-    if not btn:
-        sys.exit(f"找不到笔杆键设备 ({BTN_NAME_HINT})")
+    pen = btn = None
+    # 笔是蓝牙连上/面板 probe 之后才出现的，这里不退出，一直等（systemd 不用反复重启）
+    while not pen:
+        pen, btn = find_devices()
+        if not pen:
+            print("等待笔尖设备 (%s) ... 3s 后重试" % PEN_NAME_HINT, flush=True)
+            time.sleep(3)
 
     stats = find_pen_stats()
     if not stats:
@@ -237,11 +250,14 @@ def main():
         ymin, ymax = 0, 21199
 
     print(f"笔尖 {pen} 范围 X[{xmin},{xmax}] Y[{ymin},{ymax}]", flush=True)
-    print(f"笔杆键 {btn} (KEY_F20)", flush=True)
+    print(f"笔杆键 {btn} (KEY_F20 / BTN_STYLUS)", flush=True)
     print(f"坐标源 {stats or '无(退化模式)'}", flush=True)
 
     pen_fd = os.open(pen, os.O_RDONLY | os.O_NONBLOCK)
-    btn_fd = os.open(btn, os.O_RDONLY | os.O_NONBLOCK)
+    if btn and btn != pen:
+        btn_fd = os.open(btn, os.O_RDONLY | os.O_NONBLOCK)
+    else:
+        btn_fd = None                     # 侧键报在笔尖设备上，走 BTN_STYLUS 那条
 
     tablet = TabletEmitter(xmin, xmax, ymin, ymax)
 
@@ -249,8 +265,9 @@ def main():
     last_fire = 0.0
     print("开始监听, 笔尖任意位置按笔杆键试试", flush=True)
 
+    watch = [pen_fd] if btn_fd is None else [pen_fd, btn_fd]
     while True:
-        r, _, _ = select.select([pen_fd, btn_fd], [], [], 1.0)
+        r, _, _ = select.select(watch, [], [], 1.0)
         for fd in r:
             try:
                 data = os.read(fd, 24 * 128)
@@ -258,12 +275,13 @@ def main():
                 continue
             for off in range(0, len(data) - 23, 24):
                 _s, _u, etype, code, value = struct.unpack("llHHi", data[off:off + 24])
-                if fd == pen_fd and etype == EV_ABS:
-                    if code == ABS_X:
+                if etype == EV_ABS:
+                    if fd == pen_fd and code == ABS_X:
                         pos[0] = value
-                    elif code == ABS_Y:
+                    elif fd == pen_fd and code == ABS_Y:
                         pos[1] = value
-                elif fd == btn_fd and etype == EV_KEY and code == KEY_F20 and value == 1:
+                elif etype == EV_KEY and code in (KEY_F20, BTN_STYLUS, BTN_STYLUS2) and value == 1:
+                    log("触发源 code=%d fd=%s" % (code, fd))
                     now = time.time()
                     if now - last_fire < MIN_INTERVAL:
                         continue
@@ -282,12 +300,12 @@ cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-pen-button.service"
 [Unit]
 Description=Caihong pen barrel button -> right click at pen tip
 After=multi-user.target bluetooth.service
-ConditionPathExists=/sys/bus/spi/devices/spi0.0/pen_stats
 
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/caihong-pen-rightclick.py
-Restart=on-failure
+# 脚本自己会等设备出现，正常不会退出；万一崩了 5 秒后重来
+Restart=always
 RestartSec=5
 Nice=-5
 
@@ -300,7 +318,7 @@ EOF
 mkdir -p "$ROOTFS/etc/udev/rules.d"
 cat << 'EOF' > "$ROOTFS/etc/udev/rules.d/90-caihong-pen-button.rules"
 ACTION=="add", SUBSYSTEM=="input", KERNEL=="event*", \
-  ATTRS{name}=="OnePlus Pencil", TAG+="systemd", \
+  ATTRS{name}=="OnePlus*", TAG+="systemd", \
   ENV{SYSTEMD_WANTS}+="caihong-pen-button.service"
 EOF
 chmod 0644 "$ROOTFS/etc/udev/rules.d/90-caihong-pen-button.rules"
