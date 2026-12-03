@@ -1,0 +1,126 @@
+name: mainline-kernel
+
+# caihong（OPD2404 / SM8650）主线内核构建
+# 只产出 Image / dtb / modules，不接触设备，不写任何分区。
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_ref:
+        description: '内核版本或 tag（如 v6.17、v6.18、master）'
+        required: true
+        default: 'v6.17'
+      build_modules:
+        description: '同时编译内核模块（耗时更长）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 使用中科大源
+      - name: Use USTC apt mirror
+        run: |
+          sudo sed -i 's|http://archive.ubuntu.com|https://mirrors.ustc.edu.cn|g; s|http://security.ubuntu.com|https://mirrors.ustc.edu.cn|g' \
+            /etc/apt/sources.list.d/ubuntu.sources 2>/dev/null || true
+          sudo sed -i 's|http://archive.ubuntu.com|https://mirrors.ustc.edu.cn|g; s|http://security.ubuntu.com|https://mirrors.ustc.edu.cn|g' \
+            /etc/apt/sources.list 2>/dev/null || true
+
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross \
+            bison flex bc libssl-dev libelf-dev libncurses-dev rsync kmod cpio \
+            device-tree-compiler git python3 zstd
+
+      - name: Fetch linux ${{ inputs.kernel_ref }}
+        run: |
+          set -e
+          git clone --depth 1 --branch "${{ inputs.kernel_ref }}" \
+            https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git kernel/linux || {
+              git clone --depth 1 https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git kernel/linux
+            }
+          git -C kernel/linux log -1 --format='%H %s' | tee kernel/linux.commit
+
+      - name: Apply caihong patches
+        run: |
+          set -e
+          shopt -s nullglob
+          patches=(kernel/patches/*.patch kernel/patches/*.mbox)
+          if [ ${#patches[@]} -eq 0 ]; then
+            echo "::warning::kernel/patches/ 为空，没有合入 caihong 设备树补丁"
+            exit 0
+          fi
+          cd kernel/linux
+          for p in ../patches/*.patch; do
+            echo "applying $p"
+            git apply -3 "$p" || { echo "::error::$p 合入失败"; exit 1; }
+          done
+          for m in ../patches/*.mbox; do
+            echo "am $m"
+            git am "$m" || { echo "::error::$m 应用失败"; exit 1; }
+          done
+
+      - name: Check caihong devicetree
+        run: |
+          dts=kernel/linux/arch/arm64/boot/dts/qcom/sm8650-oneplus-caihong.dts
+          if [ ! -f "$dts" ]; then
+            echo "::error::缺少 $dts。把 sm8650-oneplus-caihong 的补丁序列放到 kernel/patches/ 后重跑。"
+            echo "补丁来源：lore.kernel.org 搜 'sm8650-oneplus-caihong'，作者 Pengyu Luo。"
+            exit 1
+          fi
+          sed -n '1,40p' "$dts"
+
+      - name: Configure
+        run: |
+          cd kernel/linux
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
+          ./scripts/config --file .config \
+            -e CONFIG_ARCH_QCOM -e CONFIG_ARM64 -e CONFIG_MODULES \
+            -e CONFIG_DRM -e CONFIG_DRM_MSM -e CONFIG_QCOM_LLCC
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+
+      - name: Build Image + dtbs
+        run: |
+          cd kernel/linux
+          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image dtbs
+
+      - name: Build modules
+        if: ${{ inputs.build_modules }}
+        run: |
+          cd kernel/linux
+          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules
+
+      - name: Collect
+        run: |
+          set -e
+          out=out/mainline
+          mkdir -p "$out"
+          cp kernel/linux/arch/arm64/boot/Image "$out/"
+          cp kernel/linux/arch/arm64/boot/dts/qcom/sm8650-oneplus-caihong.dtb "$out/" 2>/dev/null || true
+          cp kernel/linux/.config "$out/config"
+          cp kernel/linux/System.map "$out/" 2>/dev/null || true
+          if [ -f kernel/linux.commit ]; then
+            { echo "kernel: $(cat kernel/linux.commit)"; echo "ref: ${{ inputs.kernel_ref }}";
+              echo "patches:"; sha256sum kernel/patches/* 2>/dev/null || echo "  (none)"; } > "$out/build-info.txt"
+          fi
+          if [ -d kernel/linux/arch/arm64/boot/dts/qcom ]; then
+            tar -C kernel/linux/arch/arm64/boot/dts/qcom -czf "$out/qcom-dtbs.tar.gz" *.dtb
+          fi
+          ls -lh "$out"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: caihong-mainline-${{ inputs.kernel_ref }}
+          path: out/mainline
+          retention-days: 30
