@@ -79,16 +79,18 @@ jobs:
       - name: Configure
         run: |
           cd kernel/linux
-          if [ -f ../config/caihong-known-good.txt ]; then
-            echo "使用仓库内已知可用配置 kernel/config/caihong-known-good.txt"
-            cp ../config/caihong-known-good.txt arch/arm64/configs/caihong_defconfig
+          CFG=""
+          for p in ../config/caihong-known-good.txt ../../caihong-known-good.txt; do
+            if [ -f "$p" ]; then CFG="$p"; break; fi
+          done
+          if [ -n "$CFG" ]; then
+            echo "使用仓库内已知可用配置: $CFG"
+            cp "$CFG" arch/arm64/configs/caihong_defconfig
             make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- caihong_defconfig
-            ./scripts/config --file .config \
-              -e CONFIG_DRM -e CONFIG_DRM_MSM \
-              -e CONFIG_DRM_PANEL_NOVATEK_NT36532 \
-              -e CONFIG_BACKLIGHT_KTZ8866
-          elif [ -f arch/arm64/configs/lapis_defconfig ]; then
-            echo "未找到已知可用配置，退回 lapis_defconfig"
+            diff -u "$CFG" .config > ../config-diff.txt || true
+            echo "=== 配置差异行数 ==="; wc -l < ../config-diff.txt
+          else
+            echo "::warning::仓内没有 caihong-known-good.txt，退回 lapis_defconfig"
             make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- lapis_defconfig
             ./scripts/config --file .config \
               -e CONFIG_DRM -e CONFIG_DRM_MSM \
@@ -97,11 +99,9 @@ jobs:
               -e CONFIG_TOUCHSCREEN_NT36532E \
               -e CONFIG_CHARGER_SC8547_CAIHONG \
               -e CONFIG_KEYBOARD_ONEPLUS_POGO
-          else
-            make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
           fi
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
-          grep -E 'CONFIG_DRM_MSM=|CONFIG_DRM_PANEL_NOVATEK_NT36532|CONFIG_BACKLIGHT_KTZ8866|CONFIG_SCSI_UFS_QCOM|CONFIG_ARM64_4K_PAGES|CONFIG_ARM64_VA_BITS|CONFIG_RANDOMIZE_BASE|CONFIG_MODULES=' .config | tee ../config-check.txt
+          grep -E 'CONFIG_DRM_MSM=|CONFIG_DRM_PANEL_NOVATEK_NT36532=|CONFIG_BACKLIGHT_KTZ8866=|CONFIG_TOUCHSCREEN_NT36532E=|CONFIG_SND_SOC_AW88261=|CONFIG_SCSI_UFS_QCOM=|CONFIG_ARM64_4K_PAGES=|CONFIG_ARM64_VA_BITS=|CONFIG_RANDOMIZE_BASE=|CONFIG_MODULES=|CONFIG_LOCALVERSION=|CONFIG_INITRAMFS_SOURCE=' .config | tee ../config-check.txt
 
       - name: Build Image + dtbs
         run: |
@@ -122,6 +122,7 @@ jobs:
           cp kernel/linux/arch/arm64/boot/dts/qcom/sm8650-oneplus-caihong.dtb "$out/" 2>/dev/null || echo "::warning::没生成 caihong dtb"
           cp kernel/linux/.config "$out/config"
           cp kernel/config-check.txt "$out/" 2>/dev/null || true
+          cp kernel/config-diff.txt "$out/" 2>/dev/null || true
           cp kernel/linux/System.map "$out/" 2>/dev/null || true
           { echo "kernel: $(cat kernel/linux.commit)"; echo "repo: ${{ inputs.kernel_repo }}"; echo "ref: ${{ inputs.kernel_ref }}"; } > "$out/build-info.txt"
           sha256sum "$out"/Image "$out"/*.dtb 2>/dev/null | tee -a "$out/build-info.txt" || true
