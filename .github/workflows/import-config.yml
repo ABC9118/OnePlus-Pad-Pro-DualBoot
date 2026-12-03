@@ -1,0 +1,51 @@
+name: import-config
+
+# 一次性：把已知可用的 caihong 内核配置拉进仓库
+# 推送到本分支时自动跑一次，也可手动 workflow_dispatch
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: '配置文件的直链'
+        required: true
+        default: 'https://aka.doubaocdn.com/s/zdzVVte596'
+  push:
+    branches: [feat/resolute-plasma6]
+    paths:
+      - '.github/workflows/import-config.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/resolute-plasma6
+
+      - name: Download config
+        run: |
+          set -e
+          mkdir -p kernel/config
+          URL="${{ inputs.url || 'https://aka.doubaocdn.com/s/zdzVVte596' }}"
+          curl -fsSL --retry 3 --retry-delay 5 "$URL" -o kernel/config/caihong-known-good.txt
+          echo "--- 前 3 行 ---"; head -3 kernel/config/caihong-known-good.txt
+          echo "--- 统计 ---"; wc -l kernel/config/caihong-known-good.txt
+          grep -c '^CONFIG_' kernel/config/caihong-known-good.txt || true
+          grep -m3 -E 'CONFIG_DRM_MSM=|CONFIG_LOCALVERSION=|Linux/arm64' kernel/config/caihong-known-good.txt || true
+
+      - name: Commit
+        run: |
+          set -e
+          git config user.name "caihong-bot"
+          git config user.email "caihong-bot@users.noreply.github.com"
+          git add kernel/config/caihong-known-good.txt
+          if git diff --cached --quiet; then
+            echo "文件无变化，跳过提交"
+          else
+            git commit -m "kernel: 导入已知可用的 caihong 内核配置（来自当前运行系统 /proc/config.gz）"
+            git push origin HEAD:feat/resolute-plasma6
+          fi
