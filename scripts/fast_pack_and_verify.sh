@@ -250,9 +250,11 @@ for t in \
     ln -sf "/etc/systemd/system/$t" "$ROOTFS/etc/systemd/system/timers.target.wants/$t"
 done
 
-# 5.6 预装浏览器：Epiphany（WebKitGTK，真 deb、触摸手势完整，设为默认）+ Falkon
-#     （Qt 原生，兜底）。Firefox 在 24.04+ 只剩 1:1snap1 过渡壳（Pre-Depends: snapd），
-#     Chromium 同理，chroot 里根本装不出来，所以这套镜像里没有它们。
+# 5.6 预装浏览器：官方 Google Chrome（arm64）。Google 从 2025 起发 arm64 构建，
+#     dl.google.com 上 google-chrome-stable_current_arm64.deb 是 142 MB 的真 deb（不是壳）。
+#     Ubuntu 源里的 chromium / firefox 全是 snap 过渡包（Pre-Depends: snapd），chroot 里
+#     装不出来，所以这里只走官方 deb；Falkon（Qt 原生）继续留着兜底，Epiphany 也留着
+#     （verify 会断言它存在，删了要多改一处，先不折腾）。
 if [ ! -x "$ROOTFS/usr/bin/falkon" ]; then
     mount -t proc proc "$ROOTFS/proc" 2>/dev/null || true
     mount --bind /dev "$ROOTFS/dev" 2>/dev/null || true
@@ -272,6 +274,33 @@ if [ ! -x "$ROOTFS/usr/bin/falkon" ]; then
     echo "chroot DNS: $(tr '\n' ' ' < "$ROOTFS/etc/resolv.conf")"
     chroot "$ROOTFS" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends epiphany-browser falkon' \
         || echo "[WARN] 浏览器安装失败（构建不因此中止）"
+
+    # --- 官方 Chrome arm64 ---
+    # 走 dpkg -i 而不是解包，让 postinst 自己建 chrome-sandbox 的 setuid 位和 apt 源；
+    # 缺依赖用 apt-get install -f 兜。装不上只 WARN（Falkon 还能用），装上了就设为默认。
+    CHROME_URL="${CHROME_URL:-https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb}"
+    CHROME_DEB_IN_ROOTFS="/tmp/$(basename "$CHROME_URL")"
+    if curl -fL --retry 3 -o "$ROOTFS$CHROME_DEB_IN_ROOTFS" "$CHROME_URL"; then
+        chroot "$ROOTFS" bash -c "DEBIAN_FRONTEND=noninteractive dpkg -i '$CHROME_DEB_IN_ROOTFS'" \
+            || echo "[WARN] chrome dpkg -i 报错，继续用 install -f 补依赖"
+        chroot "$ROOTFS" bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -f -y --no-install-recommends' \
+            || echo "[WARN] chrome 依赖补齐失败"
+        rm -f "$ROOTFS$CHROME_DEB_IN_ROOTFS"
+        if [ -x "$ROOTFS/opt/google/chrome/google-chrome" ]; then
+            chmod 4755 "$ROOTFS/opt/google/chrome/chrome-sandbox" 2>/dev/null || true
+            # 真依赖自检：缺库这一刻就红，不用等刷完机点了图标才发现
+            if chroot "$ROOTFS" /opt/google/chrome/google-chrome --version >/dev/null 2>&1; then
+                echo "浏览器：Google Chrome 已安装并把默认浏览器指向它"
+            else
+                echo "[WARN] chrome 装上了但 --version 跑不起来（多半缺库）"
+            fi
+        else
+            echo "[WARN] chrome 没装上（官方 deb 解出来没有 /opt/google/chrome）"
+        fi
+    else
+        echo "[WARN] 下载 chrome arm64 deb 失败"
+    fi
+
     # U 盘：NTFS 走 ntfs-3g（内核没开 ntfs3），FAT32 由 dosfstools 覆盖，
     # exFAT 需要内核 CONFIG_EXFAT_FS（当前 caihong_defconfig 没开，装 exfatprogs 备用）。
     # python3-pyqt6 是控制中心的运行时依赖；pulseaudio-utils 提供 pactl，
@@ -285,15 +314,17 @@ if [ ! -x "$ROOTFS/usr/bin/falkon" ]; then
     umount -lf "$ROOTFS/dev" 2>/dev/null || true
     umount -lf "$ROOTFS/sys" 2>/dev/null || true
     umount -lf "$ROOTFS/proc" 2>/dev/null || true
-    if [ -x "$ROOTFS/usr/bin/falkon" ]; then
-        echo "浏览器：已预装 falkon"
+    for b in falkon epiphany; do
+        [ -x "$ROOTFS/usr/bin/$b" ] && echo "浏览器：已预装 $b（兜底）"
+    done
+    # 默认浏览器：Chrome 在就指 Chrome，否则退回 Epiphany（旧的兜底行为）
+    if [ -x "$ROOTFS/opt/google/chrome/google-chrome" ]; then
+        chroot "$ROOTFS" bash -c 'command -v xdg-settings >/dev/null && xdg-settings set default-web-browser google-chrome.desktop' \
+            || echo "[WARN] 默认浏览器设置失败（构建不因此中止）"
+    else
+        chroot "$ROOTFS" bash -c 'command -v xdg-settings >/dev/null && xdg-settings set default-web-browser org.gnome.Epiphany.desktop' \
+            || echo "[WARN] 默认浏览器设置失败（构建不因此中止）"
     fi
-    if [ -x "$ROOTFS/usr/bin/epiphany" ]; then
-        echo "浏览器：已预装 epiphany（默认）"
-    fi
-    # 默认浏览器指向 Epiphany（Falkon 留作兜底）；桌面文件不存在时静默跳过
-    chroot "$ROOTFS" bash -c 'command -v xdg-settings >/dev/null && xdg-settings set default-web-browser org.gnome.Epiphany.desktop' \
-        || echo "[WARN] 默认浏览器设置失败（构建不因此中止）"
 fi
 
 # 5.7 音频路由 / 控制中心 / fcitx5 字号（rootfs 内补齐，不改上游包）
@@ -324,6 +355,26 @@ ln -sf /etc/systemd/system/caihong-audio-route.service \
 install -m 0755 "$WORKSPACE/assets/control-center/caihong-ctl" "$ROOTFS/usr/local/bin/caihong-ctl"
 install -m 0755 "$WORKSPACE/assets/control-center/caihong-control-center" \
     "$ROOTFS/usr/local/bin/caihong-control-center"
+# 同一份 C 源码编出来的「只写 attribute」版本。caihong-switch 调它，绝不调 qbootctl -s：
+# 上游 -s 会连带调 gpt_utils_set_xbl_boot_partition() -> set_boot_lun()，切 UFS boot LUN；
+# 本机 xbl 是普通 GPT 分区，那一刀会让设备落 fastboot。这里靠链接期 --wrap 把那个函数
+# 换成空实现，只留「写 slot attribute」这一半。构建机就是 aarch64，直接编译即可。
+SLOTCTL_SRC="$WORKSPACE/android_switcher/app/src/main/cpp"
+if command -v cc >/dev/null 2>&1; then
+    SLOTCTL_TMP="$(mktemp -d)/caihong-slotctl"
+    if cc -O2 -Wl,--wrap=gpt_utils_set_xbl_boot_partition -o "$SLOTCTL_TMP" \
+        "$SLOTCTL_SRC/caihong_slotctl.c" "$SLOTCTL_SRC/bootctrl_impl.c" \
+        "$SLOTCTL_SRC/gpt-utils.c" "$SLOTCTL_SRC/ufs-bsg.c" "$SLOTCTL_SRC/crc32.c"; then
+        install -m 0755 "$SLOTCTL_TMP" "$ROOTFS/usr/local/bin/caihong-slotctl"
+        echo "5.7a2: caihong-slotctl 已编译并装入 rootfs"
+    else
+        echo "5.7a2: !!! caihong-slotctl 编译失败" >&2
+        [ "${REQUIRE_SLOTCTL:-0}" = 1 ] && exit 1
+    fi
+else
+    echo "5.7a2: !!! 构建机没有 cc，caihong-slotctl 无法编译" >&2
+    [ "${REQUIRE_SLOTCTL:-0}" = 1 ] && exit 1
+fi
 install -d -m 0755 "$ROOTFS/usr/share/polkit-1/rules.d"
 install -m 0644 "$WORKSPACE/assets/control-center/50-caihong-ctl.rules" \
     "$ROOTFS/usr/share/polkit-1/rules.d/50-caihong-ctl.rules"
