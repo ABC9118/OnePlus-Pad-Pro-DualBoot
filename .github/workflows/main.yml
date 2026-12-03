@@ -518,9 +518,19 @@ jobs:
           test -f "$IMG"
           zstd -19 -T0 -q -f "$IMG" -o "$IMG.zst"
           rm -f "$IMG"
-          split -b 1900M -d --numeric-suffixes=0 --suffix-length=2 \
-            "$IMG.zst" "$IMG.zst.part-"
-          rm -f "$IMG.zst"
+          # 分片只是为了让单个 release asset 不超过 2 GB；压完没超就直接改名成 part-0，
+          # 下游的 *.part-* 匹配和 "cat *.part-* | zstd -d" 说明都不用改。
+          LIMIT=$((1900 * 1024 * 1024))
+          SIZE=$(stat -c %s "$IMG.zst")
+          if [ "$SIZE" -le "$LIMIT" ]; then
+            mv "$IMG.zst" "$IMG.zst.part-0"
+            echo "压缩后 $((SIZE / 1024 / 1024)) MiB ≤ 1900 MiB：不分割，单文件 part-0"
+          else
+            split -b 1900M -d --numeric-suffixes=0 --suffix-length=2 \
+              "$IMG.zst" "$IMG.zst.part-"
+            rm -f "$IMG.zst"
+            echo "压缩后 $((SIZE / 1024 / 1024)) MiB > 1900 MiB：分成 $(ls -1 "$IMG".zst.part-* | wc -l) 片"
+          fi
           # boot 镜像拷进来再算，避免 SHA256SUMS 里出现 ../boot/ 这种相对路径
           cp ../boot/caihong-boot-linux.img ./caihong-boot-linux.img
           sha256sum "$IMG".zst.part-* caihong-boot-linux.img > SHA256SUMS
