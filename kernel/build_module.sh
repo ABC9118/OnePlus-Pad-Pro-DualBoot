@@ -90,10 +90,16 @@ done
 echo "[3/5] $DEFCONFIG + localversion=$LOCALVERSION_STAMP"
 BUILD="$OUT_DIR/build"
 mkdir -p "$BUILD"
+# 不能用 CONFIG_LOCALVERSION 拼尾巴：CI 里套完补丁的工作树是 dirty 的，
+# scripts/setlocalversion 在 LOCALVERSION_AUTO=n 时会为 dirty 树追加一个 "+"，
+# 于是编出 7.3.0-g65fe223c56b8-dirty+，和设备内核逐字比对就是 Invalid module format。
+# .scmversion 是内核自己的旁路开关：文件存在时 scm_version() 直接 cat 它并返回，
+# 既不查 git 也不追加 "+"，localversion 就严格等于我们写进去的那串。
+printf '%s\n' "$LOCALVERSION_STAMP" > "$LINUX_DIR/.scmversion"
 make -C "$LINUX_DIR" O="$BUILD" ARCH="$ARCH" "${CROSS_ARGS[@]}" "$DEFCONFIG" >/dev/null
 "$LINUX_DIR/scripts/config" --file "$BUILD/.config" \
     --disable LOCALVERSION_AUTO \
-    --set-str LOCALVERSION "$LOCALVERSION_STAMP"
+    --set-str LOCALVERSION ""
 make -C "$LINUX_DIR" O="$BUILD" ARCH="$ARCH" "${CROSS_ARGS[@]}" olddefconfig >/dev/null
 grep -q "^CONFIG_CHARGER_SC8547_CAIHONG=m$" "$BUILD/.config" \
     || { echo "[FATAL] $DEFCONFIG 里 CONFIG_CHARGER_SC8547_CAIHONG 不是 m，编不出模块" >&2; exit 1; }
@@ -115,17 +121,20 @@ KO="$BUILD/$MODULE_TARGET"
 [ -f "$KO" ] || { echo "[FATAL] 没编出 $KO" >&2; exit 1; }
 
 # --------------------------------------------------------- 5. 校验并收产物
-echo "[5/5] 校验 vermagic ..."
+echo "[5/5] 校验 vermagic（首段必须与设备 uname -r 逐字相等）..."
 # 未定义符号数量只作信息输出：树外模块在构建期必然全是未定义，靠 insmod 时解析。
 undef="$(nm -u "$KO" 2>/dev/null | wc -l || true)"
 echo "      构建期未定义符号：${undef}（树外模块正常，insmod 时由运行内核解析）"
 # .modinfo 里的 vermagic 是 "$(KERNELVERSION) <SMP> <preempt> mod_unload <arch>"，
 # 后面那串开关位由 defconfig 决定，不可能和 KVERMAGIC 逐字相等；这里只比对
-# 版本 + localversion 这一段前缀，开关位交给「同一份 defconfig」来保证。
+# 版本 + localversion 这一段，开关位交给「同一份 defconfig」来保证。
 GOT="$(strings -a "$KO" | sed -n 's/^vermagic=//p' | head -1)"
-echo "      期望前缀：$KVERMAGIC"
-echo "      实际：    $GOT"
-if [ "$KVERMAGIC_CHECK" = "1" ] && [ "${GOT#"$KVERMAGIC"}" = "$GOT" ]; then
+# vermagic 里第一个空格之前是「版本+localversion」，后面才是 SMP/preempt/mod_unload/arch。
+# 只认第一段逐字相等：这样 "…-dirty+" 这种多一个字符的尾巴也能当场抓住。
+GOT_VER="${GOT%% *}"
+echo "      期望：$KVERMAGIC"
+echo "      实际：$GOT_VER   （完整：$GOT）"
+if [ "$KVERMAGIC_CHECK" = "1" ] && [ "$GOT_VER" != "$KVERMAGIC" ]; then
     echo "[FATAL] vermagic 不一致，这个 .ko 插不进设备内核（Invalid module format）" >&2
     echo "        确认 KERNEL_REF / DEFCONFIG 是否与设备内核一致；确认没问题可用 KVERMAGIC_CHECK=0 跳过" >&2
     exit 1
