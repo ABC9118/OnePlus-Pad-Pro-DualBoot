@@ -562,6 +562,9 @@ def set_kwin_im(desktop: str, bus: Gio.DBusConnection) -> None:
         KWINRC.parent.mkdir(parents=True, exist_ok=True)
         lines = []
 
+    # KWin 6 读的是转义变体 InputMethod[$e]；只写不带 [$e] 的 InputMethod 是无效的。
+    # 另外 VirtualKeyboardEnabled 必须为 true，否则 KWin 拿到 InputMethod 也不会弹窗——
+    # 旧实现只在"整段 [Wayland] 都不存在"时才补这一行，正常路径一直缺。
     out = []
     in_wl = False
     wrote = False
@@ -572,21 +575,18 @@ def set_kwin_im(desktop: str, bus: Gio.DBusConnection) -> None:
             out.append(line)
             continue
         if in_wl and s.startswith("["):
+            in_wl = False
+        if in_wl and s.startswith("InputMethod"):
             if not wrote:
                 out.append(f"InputMethod[$e]={desktop}")
+                out.append("VirtualKeyboardEnabled=true")
                 wrote = True
-            in_wl = False
-        if in_wl and (s.startswith("InputMethod") or s == "VirtualKeyboardEnabled=false"):
-            if s.startswith("InputMethod"):
-                if not wrote:
-                    out.append(f"InputMethod[$e]={desktop}")
-                    wrote = True
-                continue
+            continue
+        if in_wl and s.startswith("VirtualKeyboardEnabled"):
+            # 统一在写完 InputMethod 后补 true，原有的 false/重复行全部丢掉
+            continue
         out.append(line)
 
-    if in_wl and not wrote:
-        out.append(f"InputMethod[$e]={desktop}")
-        wrote = True
     if not wrote:
         out.extend(["", "[Wayland]", f"InputMethod[$e]={desktop}", "VirtualKeyboardEnabled=true"])
 
@@ -621,22 +621,8 @@ def sync_once(bus: Gio.DBusConnection, force: bool = False) -> None:
     target = FCITX5_DESKTOP if has_real_hardware_keyboard() else MALIIT_DESKTOP
     if force or current_kwin_im() != target:
         set_kwin_im(target, bus)
-        if target == MALIIT_DESKTOP:
-            try:
-                has_owner = bus.call_sync(
-                    "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                    "org.freedesktop.DBus", "NameHasOwner",
-                    GLib.Variant("(s)", ("org.fcitx.Fcitx5",)),
-                    GLib.VariantType("(b)"), Gio.DBusCallFlags.NONE, 500, None,
-                ).unpack()[0]
-                if has_owner:
-                    bus.call_sync(
-                        "org.fcitx.Fcitx5", "/controller",
-                        "org.fcitx.Fcitx.Controller1", "Exit",
-                        None, None, Gio.DBusCallFlags.NONE, 500, None,
-                    )
-            except GLib.Error:
-                pass
+        # 不再强杀 fcitx5：切到 maliit 只是换 KWin 的 IM，fcitx5 留着无害，
+        # 杀掉反而让中文输入一起消失，是之前"屏幕键盘和中文输入一起坏"的一部分。
         print(f"Switched KWin InputMethod -> {target}", flush=True)
 
 
@@ -652,15 +638,24 @@ def main() -> int:
         ["udevadm", "monitor", "--udev", "--subsystem-match=input"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
     )
+    # 蓝牙键盘休眠/重连会连续吐一串 udev add/remove，旧实现每 0.25 s 就跟一次，
+    # 40 秒内来回切了 6 次。这里加一层去抖：同一目标要连续两次一致、且稳定 >=1 s 才动。
     last_check = 0.0
+    pending = None
+    pending_at = 0.0
     for line in proc.stdout:
         if "UDEV" not in line:
             continue
         now = time.monotonic()
-        if now - last_check < 0.25:
+        if now - last_check < 0.2:
             continue
-        time.sleep(0.15)
-        last_check = time.monotonic()
+        last_check = now
+        target = MALIIT_DESKTOP if has_real_hardware_keyboard() else FCITX5_DESKTOP
+        if target != pending:
+            pending, pending_at = target, now
+            continue
+        if now - pending_at < 1.0:
+            continue
         sync_once(bus)
     return 0
 

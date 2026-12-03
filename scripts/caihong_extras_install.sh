@@ -422,9 +422,13 @@ RTC_TIME_FMT = "9i"
 
 
 def pack_now():
+    # 两处字段口径和 Python 的 time.struct_time 不同，之前直接塞进去导致
+    # rtc_valid_tm() 判非法、RTC_SET_TIME 一路返回 EINVAL（真机已复现）：
+    #   struct rtc_time.tm_year = 年份 - 1900   （Python 给的是完整年份）
+    #   struct rtc_time.tm_mon  = 0..11         （Python 给的是 1..12）
     t = time.gmtime()
     return t, struct.pack(RTC_TIME_FMT, t.tm_sec, t.tm_min, t.tm_hour,
-                          t.tm_mday, t.tm_mon, t.tm_year,
+                          t.tm_mday, t.tm_mon - 1, t.tm_year - 1900,
                           t.tm_wday, t.tm_yday, 0)
 
 
@@ -437,15 +441,20 @@ def main():
         print(f"caihong-rtc-write: {RTC_NODE} 不存在", file=sys.stderr)
         return 1
 
-    fd = os.open(RTC_NODE, os.O_RDONLY)
+    fd = os.open(RTC_NODE, os.O_RDWR)
     try:
-        fcntl.ioctl(fd, RTC_SET_TIME, buf)
+        try:
+            fcntl.ioctl(fd, RTC_SET_TIME, buf)
+        except OSError as exc:
+            # 驱动没实现 set_time 之类的情况，别把 unit 推成 failed，留一行日志就走。
+            print(f"caihong-rtc-write: 写 RTC 失败（{exc}），跳过", file=sys.stderr)
+            return 0
         back = struct.unpack(RTC_TIME_FMT, fcntl.ioctl(fd, RTC_GET_TIME, b"\0" * 36))
     finally:
         os.close(fd)
 
     print("caihong-rtc-write: RTC <- {:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d} UTC"
-          .format(back[5], back[4], back[3], back[2], back[1], back[0]))
+          .format(back[5] + 1900, back[4] + 1, back[3], back[2], back[1], back[0]))
     return 0
 
 
@@ -465,7 +474,9 @@ Type=oneshot
 # 跟着多等 15 秒（systemd-analyze blame 实测 15.03 s，开机 22.4 s 里占一大半）。
 # 改成定时器：开机 60 s 后在后台写，完全退出启动事务。
 # 年份校验替代原来的 sleep：系统时间还停在 1970 时直接跳过，不写坏 RTC。
-ExecStartPre=/bin/sh -c 'test "$(date +%Y)" -ge 2025'
+# 注意 unit 里写 %%Y：systemd 从 251 起把 %Y 当"规范化 unit 路径"说明符，
+# 单个 % 会被吞掉，之前的 test 实际跑成了 date +/etc/systemd/system，报 Illegal number。
+ExecStartPre=/bin/sh -c 'test "$(date +%%Y)" -ge 2025'
 ExecStart=/usr/local/bin/caihong-rtc-write
 EOF
 
