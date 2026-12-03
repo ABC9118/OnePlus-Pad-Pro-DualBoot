@@ -73,8 +73,10 @@ jobs:
 
       - name: 组装 staging
         run: |
-          python3 tools/make_tree.py /mnt/root staging
+          # 镜像里有 0440 root:root 的文件（如 /etc/sudoers.d/90-ubuntu），普通用户读不了，所以走 sudo
+          sudo python3 tools/make_tree.py /mnt/root staging
           sudo umount /mnt/root
+          sudo chown -R "$(id -u):$(id -g)" staging
           echo "--- staging 概况 ---"
           du -sh staging/* | sort -h | tail -12
 
@@ -91,7 +93,7 @@ jobs:
             sed -i "s|^Version:.*|Version: $ver|" "$st/DEBIAN/control"
             chmod 0755 "$st/DEBIAN"
             chmod 0644 "$st/DEBIAN/control"
-            for f in preinst postinst prerm postrm conffiles; do
+            for f in conffiles; do
               [ -f "$st/DEBIAN/$f" ] && chmod 0644 "$st/DEBIAN/$f"
             done
             for f in preinst postinst prerm postrm; do
@@ -114,9 +116,11 @@ jobs:
           done
           echo
           echo "=== 关键文件抽查 ==="
-          dpkg-deb -c dist/caihong-platform_*.deb | grep -E 'tuned/profiles|udev/rules.d|caihong-ctl' | head -8 || true
-          echo "=== conffiles 校验（platform）==="
+          dpkg-deb -c dist/caihong-platform_*.deb | grep -E 'tuned/profiles' || true
+          echo "=== conffiles（platform）==="
           dpkg-deb --ctrl-tarfile dist/caihong-platform_*.deb | tar -xO ./conffiles 2>/dev/null | head -12 || echo "无 conffiles"
+          echo "=== 依赖自检 ==="
+          dpkg-deb -f dist/caihong-kernel_*.deb Depends
 
       - name: 上传
         uses: actions/upload-artifact@v4
