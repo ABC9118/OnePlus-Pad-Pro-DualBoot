@@ -648,6 +648,22 @@ EOF
 chmod 0644 "$ROOTFS/etc/systemd/system/caihong-rtc-sync.service" \
           "$ROOTFS/etc/systemd/system/caihong-rtc-sync.timer"
 
+# ------------------------------------------- 1k 镜像自证脚本 caihong-accept
+# P4 的交付判据：刷完镜像一条命令就能回答「这张镜像对不对」。
+# 脚本本体在仓库 scripts/p4_accept.sh，这里原样落盘，不解析不替换。
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SELF_DIR/.." && pwd)"
+if [ -f "$SELF_DIR/p4_accept.sh" ]; then
+    install -m 0755 "$SELF_DIR/p4_accept.sh" "$ROOTFS/usr/local/bin/caihong-accept"
+else
+    echo "[WARN] 没找到 $SELF_DIR/p4_accept.sh，跳过 caihong-accept" >&2
+fi
+# 判据文档一起放进镜像，真机上随时能对照排查
+if [ -f "$REPO_DIR/docs/P4_ACCEPTANCE.md" ]; then
+    mkdir -p "$ROOTFS/usr/share/doc/caihong"
+    install -m 0644 "$REPO_DIR/docs/P4_ACCEPTANCE.md" "$ROOTFS/usr/share/doc/caihong/P4_ACCEPTANCE.md"
+fi
+
 # ------------------------------------------------- 1j fcitx5 开机自启（兜底）
 # 现象：进桌面后 fcitx5 不在，必须自己从菜单点一次才能打中文。
 # 原因：我们删掉了上游的 org.fcitx.Fcitx5.desktop，改成指望 KWin 的
@@ -697,4 +713,4 @@ done
 # 写进去只会拿到 ENODEV，而系统时间每次开机都由网络校时，写 RTC 没有实际收益。
 # unit 与脚本仍然留在镜像里，将来内核补上 set_time 只需重新启用这个软链。
 
-echo "[extras] 笔杆键 / 背光默认 / powerdevilrc / 电源键熄屏 / libcanberra-pulse / fcitx5 自启 / RTC 已铺入 $ROOTFS"
+echo "[extras] 笔杆键 / 背光默认 / powerdevilrc / 电源键熄屏 / libcanberra-pulse / fcitx5 自启 / caihong-accept / RTC 已铺入 $ROOTFS"
