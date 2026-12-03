@@ -18,13 +18,14 @@
 #     eval "$(bash scripts/load_profile.sh 26.04)"
 # ============================================================================
 
-# 九个必填常量，顺序即写入 $GITHUB_ENV 的顺序
+# 十个必填常量，顺序即写入 $GITHUB_ENV 的顺序
 CAIHONG_PROFILE_KEYS=(
     UBUNTU_VER
     VER_SLUG
     DIST_SUITE
     BASE_DIR
     ENTRY
+    PACK_ENTRY
     RAW_IMG
     SPARSE_IMG
     IMG_TITLE
@@ -72,6 +73,7 @@ load_caihong_profile() {
     }
 
     [ -f "$root/$ENTRY" ] || { _pf_die "入口脚本不存在：$ENTRY"; return 1; }
+    [ -f "$root/$PACK_ENTRY" ] || { _pf_die "打包入口不存在：$PACK_ENTRY"; return 1; }
 
     # 产物名必须和版本号对得上，否则会把 24.04 的镜像当 26.04 发布出去
     local major="${UBUNTU_VER%%.*}"
