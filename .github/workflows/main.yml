@@ -472,20 +472,19 @@ jobs:
             KVER="$(ls -1 /var/cache/ubuntu_kde_build/usr/lib/modules | head -1)"
             test -n "$KVER"
             # 硬断言：dist 里每个「本桌面该装的」caihong 包都必须处于已安装状态。
-            # 注意 dist 里同时有 caihong-desktop-kde 和 caihong-desktop-gnome 两个元包，
-            # KDE 镜像只该装前者：真机 11/12 是正常的（少的是 gnome 元包），
-            # 所以这里按「排除另一个桌面元包」逐个点名核对，而不是比个数。
-            NON_KDE="caihong-desktop-gnome"
+            # KDE 镜像排除整个 GNOME 侧：caihong-gnome（与 caihong-kde Conflicts）
+            # 和 caihong-desktop-gnome 元包；build_rootfs.sh 安装时已按同样规则过滤。
+            NON_KDE_RE='^(caihong-gnome|caihong-desktop-gnome)$'
             MISSING=""
             for d in "$PWD"/dist/*.deb; do
               n="$(dpkg-deb -f "$d" Package)"
-              [ "$n" = "$NON_KDE" ] && continue
+              echo "$n" | grep -qE "$NON_KDE_RE" && continue
               sudo chroot /var/cache/ubuntu_kde_build dpkg -s "$n" >/dev/null 2>&1 \
                 || MISSING="$MISSING $n"
             done
-            WANT=$(for d in "$PWD"/dist/*.deb; do dpkg-deb -f "$d" Package; done | grep -vx "$NON_KDE" | wc -l)
+            WANT=$(for d in "$PWD"/dist/*.deb; do dpkg-deb -f "$d" Package; done | grep -vE "$NON_KDE_RE" | wc -l)
             INST="$(sudo chroot /var/cache/ubuntu_kde_build dpkg -l 2>/dev/null | grep -c '^ii  caihong' || true)"
-            echo "已装 caihong 包 $INST 个（本桌面应有 $WANT 个，另 $NON_KDE 不装）"
+            echo "已装 caihong 包 $INST 个（本桌面应有 $WANT 个，另 GNOME 侧包不装）"
             if [ -n "$MISSING" ]; then
               echo "::error::以下 caihong 包没装上:$MISSING"
               sudo chroot /var/cache/ubuntu_kde_build dpkg -l | grep caihong || true
