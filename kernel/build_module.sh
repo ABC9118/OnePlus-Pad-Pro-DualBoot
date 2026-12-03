@@ -90,23 +90,29 @@ done
 echo "[3/5] $DEFCONFIG + localversion=$LOCALVERSION_STAMP"
 BUILD="$OUT_DIR/build"
 mkdir -p "$BUILD"
-# 不能用 CONFIG_LOCALVERSION 拼尾巴：CI 里套完补丁的工作树是 dirty 的，
-# scripts/setlocalversion 在 LOCALVERSION_AUTO=n 时会为 dirty 树追加一个 "+"，
-# 于是编出 7.3.0-g65fe223c56b8-dirty+，和设备内核逐字比对就是 Invalid module format。
-# .scmversion 是内核自己的旁路开关：文件存在时 scm_version() 直接 cat 它并返回，
-# 既不查 git 也不追加 "+"，localversion 就严格等于我们写进去的那串。
-printf '%s\n' "$LOCALVERSION_STAMP" > "$LINUX_DIR/.scmversion"
-make -C "$LINUX_DIR" O="$BUILD" ARCH="$ARCH" "${CROSS_ARGS[@]}" "$DEFCONFIG" >/dev/null
-"$LINUX_DIR/scripts/config" --file "$BUILD/.config" \
-    --disable LOCALVERSION_AUTO \
-    --set-str LOCALVERSION ""
-make -C "$LINUX_DIR" O="$BUILD" ARCH="$ARCH" "${CROSS_ARGS[@]}" olddefconfig >/dev/null
+# 这里踩过两次坑，结论是「尾巴必须走 make 变量 LOCALVERSION」：
+#   · CONFIG_LOCALVERSION 只进 config_localversion 那一项，与 "+" 无关；
+#   · 7.3 的 scripts/setlocalversion 已经没有 .scmversion 旁路了；套完补丁的工作树
+#     是 dirty 的，走 scm_version --short 会追加 "+"，编出 7.3.0-g65fe223c56b8-dirty+，
+#     到设备上就是 Invalid module format（CI #2、#3 各撞了一次）。
+#   · 但该脚本末尾是：
+#       elif [ "${LOCALVERSION+set}" != "set" ]; then scm_version="$(scm_version --short)"
+#     也就是 LOCALVERSION 只要「被设置过」（哪怕空串）就完全不调 scm_version。
+#     make 命令行变量会进 recipe 的环境变量（已实测），钉一个 LOCALVERSION 就把
+#     localversion 变成严格可控：KERNELVERSION + LOCALVERSION，既无 "+" 也不查 git。
+LVER_ARGS=("LOCALVERSION=$LOCALVERSION_STAMP")
+make -C "$LINUX_DIR" O="$BUILD" ARCH="$ARCH" "${CROSS_ARGS[@]}" "${LVER_ARGS[@]}" "$DEFCONFIG" >/dev/null
+# CONFIG_LOCALVERSION 保持 defconfig 的默认空值（caihong_defconfig 本来没设）：
+# 用 scripts/config --set-str 写成空串时 auto.conf 里可能留下字面引号，
+# setlocalversion 会把它当内容拼进 kernelrelease（实测会得到 7.3.0""-g<sha>）。
+"$LINUX_DIR/scripts/config" --file "$BUILD/.config" --disable LOCALVERSION_AUTO
+make -C "$LINUX_DIR" O="$BUILD" ARCH="$ARCH" "${CROSS_ARGS[@]}" "${LVER_ARGS[@]}" olddefconfig >/dev/null
 grep -q "^CONFIG_CHARGER_SC8547_CAIHONG=m$" "$BUILD/.config" \
     || { echo "[FATAL] $DEFCONFIG 里 CONFIG_CHARGER_SC8547_CAIHONG 不是 m，编不出模块" >&2; exit 1; }
 
 # ------------------------------------------------------------- 4. 只编这一个
 echo "[4/5] make $MODULE_TARGET"
-make -C "$LINUX_DIR" O="$BUILD" ARCH="$ARCH" "${CROSS_ARGS[@]}" \
+make -C "$LINUX_DIR" O="$BUILD" ARCH="$ARCH" "${CROSS_ARGS[@]}" "${LVER_ARGS[@]}" \
     modules_prepare -j"$JOBS" >/dev/null
 # KBUILD_MODPOST_WARN=1 是这条单模块路线的关键：
 #   我们只跑了 modules_prepare，没有 vmlinux.o / Module.symvers，modpost 无法在
@@ -114,7 +120,7 @@ make -C "$LINUX_DIR" O="$BUILD" ARCH="$ARCH" "${CROSS_ARGS[@]}" \
 #   默认行为是直接 Error 2 中止（CI #1 就是这么挂在 modules-only.symvers 上的）。
 #   设备内核 CONFIG_MODVERSIONS 没开、也没有符号 CRC 校验，未定义符号在 insmod
 #   时由运行中的内核自身导出表解析，正是普通树外模块的正常路径。
-make -C "$LINUX_DIR" O="$BUILD" ARCH="$ARCH" "${CROSS_ARGS[@]}" \
+make -C "$LINUX_DIR" O="$BUILD" ARCH="$ARCH" "${CROSS_ARGS[@]}" "${LVER_ARGS[@]}" \
     KBUILD_MODPOST_WARN=1 "$MODULE_TARGET" -j"$JOBS"
 
 KO="$BUILD/$MODULE_TARGET"
