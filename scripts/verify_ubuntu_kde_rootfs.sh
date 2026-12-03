@@ -407,6 +407,8 @@ for f in \
     etc/systemd/system/caihong-backlight-default.service \
     etc/xdg/powerdevilrc \
     etc/systemd/system/caihong-rtc-sync.service \
+    etc/systemd/system/caihong-rtc-sync.timer \
+    usr/local/bin/caihong-rtc-write \
     usr/libexec/power-profiles-daemon \
     usr/bin/powerprofilesctl \
     usr/bin/epiphany \
