@@ -1,13 +1,13 @@
 name: p0-classify
 
 # P0：拿已发布的 26.04 rootfs 镜像，算出“哪些文件不属于任何 apt 包”
-#   unowned-all.txt   原始结果（含 dpkg 机制生成的假阳性）
-#   unowned-real.txt  剔除伪类后的真实无主文件
-#   unowned-ours.txt  再去掉“镜像阶段生成/改写的系统文件”-> 真正要进屋里的
-#   residue.txt       伪类（pyc/mime/ssl/缓存等）
-#   image-stage.txt   系统文件（由镜像脚本或 postinst 写，不进 tree）
+#   unowned-all.txt   原始结果
+#   alt-links.txt     /etc/alternatives 下的伪软链（如 /usr/bin/sudo、libblas.so.3）
+#   unowned-real.txt  剔除伪类后的真实无主
+#   unowned-ours.txt  再去掉“镜像阶段系统文件”-> 真正要进屋里的
+#   residue.txt       pyc/mime/ssl/缓存等生成物
+#   image-stage.txt   由镜像脚本或 postinst 写入的系统文件
 #   pkg-estimate.txt  按 packaging/map.tsv 预估每个包收到多少文件
-# 只读挂载，不改镜像；不编译任何东西。
 
 on:
   push:
@@ -64,27 +64,32 @@ jobs:
           rm -f rootfs.sparse.img
           du -h rootfs.raw; df -h /
 
-      - name: 只读挂载 + 三层分类
+      - name: 只读挂载 + 分层分类
         run: |
           sudo mkdir -p /mnt/root
           sudo mount -o loop,ro rootfs.raw /mnt/root
           python3 tools/classify_files.py /mnt/root > manifest.tsv
+
           awk -F'\t' '$1=="-" {print $2}' manifest.tsv | sort > unowned-all.txt
+          awk -F'\t' '$1=="-" && $3 ~ /^l:\/etc\/alternatives\// {print $2}' manifest.tsv | sort > alt-links.txt
+          awk -F'\t' '$1=="-" && $3 !~ /^l:\/etc\/alternatives\// {print $2}' manifest.tsv | sort > cand.txt
 
           PAT="$(grep -v '^#' tools/classify-exclude.txt | grep -v '^$' | paste -sd'|' -)"
-          grep -vE "$PAT" unowned-all.txt > unowned-real.txt || true
-          grep -E "$PAT" unowned-all.txt > residue.txt || true
+          grep -vE "$PAT" cand.txt > unowned-real.txt || true
+          grep -E "$PAT" cand.txt > residue.txt || true
 
           grep -vxF -f <(grep -v '^#' tools/classify-image-stage.txt | grep -v '^$') \
             unowned-real.txt > unowned-ours.txt || true
           grep -xF -f <(grep -v '^#' tools/classify-image-stage.txt | grep -v '^$') \
             unowned-real.txt > image-stage.txt || true
 
-          echo "总条目: $(wc -l < manifest.tsv)"
+          echo "总条目: $(wc -l < manifest.tsv)（其中符号链接 $(awk -F'\t' '$3 ~ /^l:/' manifest.tsv | wc -l)）"
           echo "无主(原始): $(wc -l < unowned-all.txt)"
+          echo "  - alternatives 软链: $(wc -l < alt-links.txt)"
+          echo "  - 生成物/缓存: $(wc -l < residue.txt)"
           echo "无主(真实): $(wc -l < unowned-real.txt)"
-          echo "无主(我们的): $(wc -l < unowned-ours.txt)"
-          echo "伪类缓存: $(wc -l < residue.txt)   镜像阶段系统文件: $(wc -l < image-stage.txt)"
+          echo "无主(我们的): $(wc -l < unowned-ours.txt)   镜像阶段系统文件: $(wc -l < image-stage.txt)"
+          echo "--- alternatives 软链样例 ---"; head -10 alt-links.txt
 
           echo "--- unowned-ours 按二级目录 ---"
           awk -F/ '{print "/"$2"/"$3}' unowned-ours.txt | sort | uniq -c | sort -rn | head -25
@@ -103,6 +108,7 @@ jobs:
           path: |
             manifest.tsv
             unowned-all.txt
+            alt-links.txt
             unowned-real.txt
             unowned-ours.txt
             residue.txt
