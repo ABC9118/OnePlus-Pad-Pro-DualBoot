@@ -499,8 +499,8 @@ mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
 for u in caihong-pen-button.service caihong-backlight-default.service; do
     ln -sf "/etc/systemd/system/$u" "$ROOTFS/etc/systemd/system/multi-user.target.wants/$u"
 done
-mkdir -p "$ROOTFS/etc/systemd/system/timers.target.wants"
-ln -sf /etc/systemd/system/caihong-rtc-sync.timer \
-       "$ROOTFS/etc/systemd/system/timers.target.wants/caihong-rtc-sync.timer"
+# 默认不再启用 caihong-rtc-sync.timer：真机 `/dev/rtc0`（rtc-pm8xxx）不提供 set_time，
+# 写进去只会拿到 ENODEV，而系统时间每次开机都由网络校时，写 RTC 没有实际收益。
+# unit 与脚本仍然留在镜像里，将来内核补上 set_time 只需重新启用这个软链。
 
 echo "[extras] 笔杆键 / 背光默认 / powerdevilrc / RTC 已铺入 $ROOTFS"
