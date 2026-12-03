@@ -25,6 +25,11 @@ enum class SlotRole(val label: String) {
  *    指到错误的位置，设备直接落 fastboot，只能 9008 救。
  *
  * 3. qbootctl 只用于只读查询（无参 dump / -b / -n），不做任何写入。
+ *
+ * 补充（真机踩到的）：本机 ColorOS repack 的 vendor 里没有 bootctrl HAL，
+ * 系统 bootctl 执行只会返回 "Error getting bootctrl v1.0 module"。所以第 1 条
+ * 不能当成唯一出路 —— 内置的 libcaihong_slotctl.so（同一份 cpp、链接期 --wrap 掉
+ * gpt_utils_set_xbl_boot_partition）作为兜底，只写 GPT 的 A/B attribute。
  */
 class SlotManager(
     context: Context,
@@ -32,6 +37,9 @@ class SlotManager(
 ) {
     private val nativeLibDir = context.applicationInfo.nativeLibraryDir
     private val qbootctlBin = File(nativeLibDir, "libqbootctl.so")
+
+    /** 只写 GPT attribute 的内置写入器（不依赖 ROM 的 bootctrl HAL）。 */
+    private val slotctlBin = File(nativeLibDir, "libcaihong_slotctl.so")
 
     suspend fun inspect(): Pair<BootState, Long?> {
         val propSlot = statsReader.readCurrentSlotProp()
@@ -78,7 +86,9 @@ class SlotManager(
         val other = current?.opposite()
 
         val warnings = buildList {
-            if (bootctlCmd == null) add("系统里没有 bootctl，切换将不可用")
+            if (bootctlCmd == null) {
+                add("系统里没有 bootctl（缺 bootctrl HAL），切槽将使用内置写入器")
+            }
             val meta = other?.let { dump?.slots?.get(it) }
             if (meta != null && !meta.bootable) {
                 add("槽位 " + meta.slot.suffix + " 已被标记为不可启动，切过去会落 fastboot")
@@ -91,6 +101,7 @@ class SlotManager(
 
         val backend = when {
             bootctlCmd != null -> "bootctl"
+            slotctlBin.exists() -> "内置写入器"
             dump != null -> "qbootctl(只读)"
             else -> "仅属性"
         }
@@ -129,24 +140,57 @@ class SlotManager(
             )
         }
 
-        val bootctlPath = findSystemBootctl()
-            ?: return SwitchOutcome.Failure(
-                "系统里找不到 bootctl，无法安全写入槽位。\n" +
-                    "请在 fastboot 里执行：fastboot set_active " + target.cliArg +
-                    " && fastboot reboot",
-            )
+        // 写入分两条路：
+        //   1) ROM 自带的 bootctl（bootctrl HAL）—— 语义最正，还会重置目标槽 tries_remaining；
+        //   2) 内置 libcaihong_slotctl.so -S —— 只写 GPT 的 A/B attribute，绝不碰 xbl boot LUN。
+        // 本机 ROM 没打包 bootctrl HAL（bootctl 直接报 "Error getting bootctrl v1.0 module"），
+        // 所以第 2 条不是备胎而是必需项；两条都失败才报错，并提示 fastboot 走法。
+        val failures = mutableListOf<String>()
+        var writeOk = false
 
-        val res = RootShell.runRoot(
-            RootShell.quoteArg(bootctlPath) + " set-active-boot-slot " + target.index,
-        )
-        val verify = RootShell.runRoot(
-            RootShell.quoteArg(bootctlPath) + " get-active-boot-slot",
-        )
-        val verified = SlotOutputParser.parseActiveSlotOutput(verify.stdout) == target
-        if (!res.isSuccess || !verified) {
+        val bootctlPath = findSystemBootctl()
+        if (bootctlPath != null) {
+            val res = RootShell.runRoot(
+                RootShell.quoteArg(bootctlPath) + " set-active-boot-slot " + target.index,
+            )
+            val verify = RootShell.runRoot(
+                RootShell.quoteArg(bootctlPath) + " get-active-boot-slot",
+            )
+            if (res.isSuccess && SlotOutputParser.parseActiveSlotOutput(verify.stdout) == target) {
+                writeOk = true
+            } else {
+                failures += "bootctl: " +
+                    res.combinedOutput.ifEmpty { "回读不是 " + target.suffix }
+            }
+        } else {
+            failures += "bootctl: 系统里没有 bootctl"
+        }
+
+        if (!writeOk) {
+            if (!slotctlBin.exists()) {
+                failures += "内置写入器: 找不到 libcaihong_slotctl.so"
+            } else {
+                val res = RootShell.runRoot(
+                    RootShell.quoteArg(slotctlBin.absolutePath) + " -S " + target.cliArg,
+                )
+                val dumpRes = RootShell.runRoot(RootShell.quoteArg(qbootctlBin.absolutePath))
+                val parsed = if (dumpRes.isSuccess) {
+                    SlotOutputParser.parseDump(dumpRes.stdout)
+                } else {
+                    null
+                }
+                if (res.isSuccess && parsed?.activeSlot == target) {
+                    writeOk = true
+                } else {
+                    failures += "内置写入器: " +
+                        res.combinedOutput.ifEmpty { "回读不是 " + target.suffix }
+                }
+            }
+        }
+
+        if (!writeOk) {
             return SwitchOutcome.Failure(
-                "写入槽位失败：" +
-                    res.combinedOutput.ifEmpty { "bootctl 没能把活动槽位改成 " + target.suffix } +
+                "写入槽位失败（两条路都没成）：\n" + failures.joinToString("\n") +
                     "\n可改用 fastboot：fastboot set_active " + target.cliArg + " && fastboot reboot",
             )
         }
