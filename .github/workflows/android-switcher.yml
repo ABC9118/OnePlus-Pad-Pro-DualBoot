@@ -69,7 +69,13 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu
+          # gcc-aarch64-linux-gnu 在 24.04 runner 上不会把 libc6-dev-arm64-cross 带下来，
+          # 缺了它交叉 gcc 会退到宿主机的 /usr/include，报 bits/libc-header-start.h 找不到
+          # （run 47047170874 就是这么挂的）。三个包一起装才凑得齐交叉 sysroot。
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross
+          test -f /usr/aarch64-linux-gnu/include/stdio.h \
+            || { echo "::error::缺 aarch64 交叉 libc 头，libc6-dev-arm64-cross 没装上"; exit 1; }
           OUT=app/src/main/jniLibs/arm64-v8a
           mkdir -p "$OUT"
           aarch64-linux-gnu-gcc -O2 -static -o "$OUT/libcaihong_slotctl.so" \
