@@ -30,7 +30,7 @@ fi
 (cd "$FIRMWARE_DIR" && sha256sum -c SHA256SUMS >/dev/null)
 echo "Firmware SHA256SUMS OK."
 
-echo "[1b/7] Applying Caihong kernel fixes (144Hz panel, PM8550 torch ires, dynamic pogo inputs)..."
+echo "[1b/7] Applying Caihong kernel fixes (144Hz panel, PM8550 torch ires, dynamic pogo inputs, sc8547 VOOC taper)..."
 python3 "$WORKSPACE/scripts/patch_nt36532_144hz.py" \
     "$LINUX_DIR/drivers/gpu/drm/panel/panel-novatek-nt36532.c"
 for patch_name in \
@@ -44,6 +44,19 @@ for patch_name in \
         echo "  Applied: $patch_name"
     fi
 done
+
+# kernel/patches 是内核侧的补丁（充电判满等），与上面同一套幂等写法。
+shopt -s nullglob
+for patch_file in "$WORKSPACE"/kernel/patches/*.patch; do
+    patch_name="$(basename "$patch_file")"
+    if git -C "$LINUX_DIR" apply --reverse --check "$patch_file" >/dev/null 2>&1; then
+        echo "  Already applied: kernel/$patch_name"
+    else
+        git -C "$LINUX_DIR" apply "$patch_file"
+        echo "  Applied: kernel/$patch_name"
+    fi
+done
+shopt -u nullglob
 
 echo "[2/7] Configuring kernel with caihong_defconfig + SQUASHFS_XZ/LZ4/LZO/XATTR..."
 mkdir -p "$KERNEL_OUT"
