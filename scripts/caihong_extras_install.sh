@@ -398,7 +398,148 @@ BrightnessAutoAdjust=false
 EOF
 chmod 0644 "$ROOTFS/etc/xdg/powerdevilrc"
 
-# ------------------------------------------------------------ 1g RTC 回写
+# ------------------------------------------------- 1g 电源键短按熄屏（背光）
+# 实测：pmic_pwrkey(handler=event0) 每按一次都上报 "Power key pressed short."，
+# 但 PowerDevil 拿着 handle-power-key 的 block 抑制却执行不了 ToggleScreenOnOff，
+# logind 因此撒手不管 —— 短按表现为完全无反应。
+# 而镜像里 suspend/sleep.target 是被 mask 掉的（见 build_rootfs.sh），所以也不能
+# 指望它去 sleep。这里绕开 KDE：自己读 evdev，短按切背光，长按放行给 PMIC 硬件关机。
+cat << 'PYEOF' > "$ROOTFS/usr/local/bin/caihong-powerkey.py"
+#!/usr/bin/env python3
+"""短按电源键切换背光（熄屏/点亮），长按不管，交还 PMIC 硬件强制关机。"""
+
+import glob
+import os
+import struct
+import time
+
+BACKLIGHT = "/sys/class/backlight/ktz8866-backlight"
+STATE = "/run/caihong-powerkey.brightness"
+EV_KEY = 0x01
+KEY_POWER = 116
+FMT = "llHHi"
+SIZE = struct.calcsize(FMT)
+SHORT_PRESS_MAX = 1.5   # 秒；超过就认为用户在长按，交给 PMIC
+
+
+def find_device():
+    for name in glob.glob("/sys/class/input/event*/device/name"):
+        try:
+            with open(name) as f:
+                if f.read().strip() == "pmic_pwrkey":
+                    return "/dev/input/" + name.split("/")[-3]
+        except OSError:
+            continue
+    return None
+
+
+def read_int(path):
+    try:
+        with open(path) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def write_int(path, value):
+    try:
+        with open(path, "w") as f:
+            f.write(str(value))
+        return True
+    except OSError:
+        return False
+
+
+def toggle():
+    cur = read_int(BACKLIGHT + "/brightness")
+    if cur is None:
+        return
+    if cur > 0:
+        with open(STATE, "w") as f:
+            f.write(str(cur))
+        write_int(BACKLIGHT + "/brightness", 0)
+    else:
+        saved = read_int(STATE)
+        if not saved or saved <= 0:
+            maxb = read_int(BACKLIGHT + "/max_brightness") or 2047
+            saved = max(1, maxb * 15 // 100)
+        write_int(BACKLIGHT + "/brightness", saved)
+
+
+def main():
+    dev = None
+    while dev is None:
+        dev = find_device()
+        if dev is None:
+            time.sleep(1)
+    fd = os.open(dev, os.O_RDONLY)
+    buf = b""
+    pressed = None
+    while True:
+        chunk = os.read(fd, SIZE * 8)
+        if not chunk:
+            time.sleep(0.2)
+            continue
+        buf += chunk
+        while len(buf) >= SIZE:
+            _, _, etype, code, value = struct.unpack(FMT, buf[:SIZE])
+            buf = buf[SIZE:]
+            if etype != EV_KEY or code != KEY_POWER:
+                continue
+            if value == 1:
+                pressed = time.monotonic()
+            elif value == 0 and pressed is not None:
+                dur = time.monotonic() - pressed
+                pressed = None
+                if 0.02 <= dur <= SHORT_PRESS_MAX:
+                    toggle()
+
+
+if __name__ == "__main__":
+    main()
+PYEOF
+chmod 0755 "$ROOTFS/usr/local/bin/caihong-powerkey.py"
+
+cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-powerkey.service"
+[Unit]
+Description=caihong power key: short press toggles backlight
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/caihong-powerkey.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+chmod 0644 "$ROOTFS/etc/systemd/system/caihong-powerkey.service"
+
+# ------------------------------------------- 1h libcanberra 的 pulse 驱动
+# KCM 的「测试」按钮走 libcanberra，而 resolute 的 libcanberra0 只带
+# libcanberra-alsa.so（设备上实测：ca_context_play 返回 Success 但没有声音，
+# 因为 alsa 驱动静默失败）。上游 plasma-pa 的同类 bug 就是这么修的。
+# resolute 源里没有 libcanberra-pulse 包，从 noble 的 arm64 池子取，
+# 只抽 .so 落盘 —— 不能 dpkg -i：它依赖 libcanberra0 (= 0.30-7ubuntu1) 与
+# pulseaudio，在 26.04 上必然停在 unconfigured，给 dpkg 库留坏记录。
+CANBERRA_DIR="$ROOTFS/usr/lib/aarch64-linux-gnu/libcanberra-0.30"
+CANBERRA_SO="$CANBERRA_DIR/libcanberra-pulse.so"
+if [ -d "$CANBERRA_DIR" ] && [ ! -f "$CANBERRA_SO" ]; then
+    TMPD=$(mktemp -d)
+    URL="https://mirrors.ustc.edu.cn/ubuntu-ports/pool/main/libc/libcanberra/libcanberra-pulse_0.30-7ubuntu1_arm64.deb"
+    if curl -fsSL --retry 3 --connect-timeout 20 -o "$TMPD/p.deb" "$URL" &&
+       dpkg-deb -x "$TMPD/p.deb" "$TMPD/x" 2>/dev/null &&
+       [ -f "$TMPD/x$CANBERRA_SO" ]; then
+        install -m 0644 "$TMPD/x$CANBERRA_SO" "$CANBERRA_SO"
+        echo "[extras] libcanberra-pulse.so 已装入"
+    else
+        echo "[warn] libcanberra-pulse.so 获取失败，KCM 测试按钮将不可用（不影响实际出声）"
+    fi
+    rm -rf "$TMPD"
+fi
+
+# ------------------------------------------------------------ 1i RTC 回写
 # 26.04 的 ports 源里没有 util-linux-extra，/usr/sbin/hwclock 根本不存在：
 # 设备上 ExecStart 实测 status=203/EXEC，服务每次开机 failed，RTC 一直停在 1970。
 # 这里不再依赖 hwclock，直接走 RTC_SET_TIME ioctl（_IOW('p', 0x0a, 36)）。
@@ -496,11 +637,11 @@ chmod 0644 "$ROOTFS/etc/systemd/system/caihong-rtc-sync.service" \
           "$ROOTFS/etc/systemd/system/caihong-rtc-sync.timer"
 
 mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
-for u in caihong-pen-button.service caihong-backlight-default.service; do
+for u in caihong-pen-button.service caihong-backlight-default.service caihong-powerkey.service; do
     ln -sf "/etc/systemd/system/$u" "$ROOTFS/etc/systemd/system/multi-user.target.wants/$u"
 done
 # 默认不再启用 caihong-rtc-sync.timer：真机 `/dev/rtc0`（rtc-pm8xxx）不提供 set_time，
 # 写进去只会拿到 ENODEV，而系统时间每次开机都由网络校时，写 RTC 没有实际收益。
 # unit 与脚本仍然留在镜像里，将来内核补上 set_time 只需重新启用这个软链。
 
-echo "[extras] 笔杆键 / 背光默认 / powerdevilrc / RTC 已铺入 $ROOTFS"
+echo "[extras] 笔杆键 / 背光默认 / powerdevilrc / 电源键熄屏 / libcanberra-pulse / RTC 已铺入 $ROOTFS"
