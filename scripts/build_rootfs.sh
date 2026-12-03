@@ -180,8 +180,16 @@ DEB_DIR="${DEB_DIR:-$WORKSPACE/dist}"
 shopt -s nullglob
 DEBS=("$DEB_DIR"/caihong-*.deb)
 shopt -u nullglob
-[ "${#DEBS[@]}" -gt 0 ] || { echo "[FATAL] $DEB_DIR 下没有 caihong-*.deb，先跑 p1-debs"; exit 1; }
-echo "[3/10] 安装平台包（${#DEBS[@]} 个）：$(for d in "${DEBS[@]}"; do dpkg-deb -f "$d" Package; done | sort | tr '\n' ' ')"
+[ "${#DEBS[@]}" -gt 0 ] || { echo "[FATAL] $DEB_DIR 下没有 caihong-*.deb，先在 caihong-debs 仓跑 build-debs 并由 main.yml 拉取"; exit 1; }
+# KDE 镜像只装 KDE 侧包：caihong-gnome 与 caihong-kde 互相 Conflicts，两个桌面元包也不能同时进镜像。
+# GNOME 线未来用 CAIHONG_DESKTOP=gnome 切换（当前产线只出 KDE）。
+CAIHONG_DESKTOP="${CAIHONG_DESKTOP:-kde}"
+if [ "$CAIHONG_DESKTOP" = "kde" ]; then
+  DEBS=($(printf '%s\n' "${DEBS[@]}" | grep -vE '/caihong-gnome_|/caihong-desktop-gnome_'))
+elif [ "$CAIHONG_DESKTOP" = "gnome" ]; then
+  DEBS=($(printf '%s\n' "${DEBS[@]}" | grep -vE '/caihong-kde_|/caihong-desktop-kde_'))
+fi
+echo "[3/10] 安装平台包（${#DEBS[@]} 个，桌面=$CAIHONG_DESKTOP）：$(for d in "${DEBS[@]}"; do dpkg-deb -f "$d" Package; done | sort | tr '\n' ' ')"
 install -d -m 0755 "$ROOTFS/tmp/caihong-debs"
 cp -f "${DEBS[@]}" "$ROOTFS/tmp/caihong-debs/"
 # 元包把桌面侧依赖交给 apt；dpkg 一次性解不通是正常的，后面 -f install 补齐
