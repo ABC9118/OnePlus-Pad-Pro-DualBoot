@@ -1,0 +1,117 @@
+name: p2-extract-overrides
+
+# P2 第二步：把「线上镜像里被改过的 apt 包文件」抽进仓库，变成 caihong-platform 的正式内容。
+#
+# 依据 p2-scan-overrides（run 47102223991）的结论：8,082 条 missing 是镜像构建时按
+# --path-exclude 砍掉的文档/翻译，属预期；真正内容被改的只有 3 条：
+#   /usr/bin/powerprofilesctl、/usr/libexec/power-profiles-daemon  -> 自编 PPD，按决定废弃，不管
+#   /etc/bluetooth/main.conf（bluez 的 conffile）                  -> 必须收进包
+# 另有一条 dpkg -V 看不见的（软链被替换成真文件，md5sums 不含软链）：
+#   /usr/share/alsa/ucm2/conf.d/sm8650/SM8650-MTP.conf（alsa-ucm-conf 的）-> 必须收进包
+#
+# 本 workflow 只做「取文件 + 写元数据 + 提交」，不重新出包（提交带 [skip ci]，随后手动重跑 p1-debs）。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/deb-packaging]
+    paths:
+      - '.github/workflows/p2-extract-overrides.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: p2-extract-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TAG: v0.2.0-2604-20261203-062727
+
+jobs:
+  extract:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 拉参考镜像并挂载
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          command -v simg2img >/dev/null || sudo apt-get install -y --no-install-recommends android-sdk-libsparse-utils
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'caihong-ubuntu26-rootfs.ext4.sparse.img.zst.part-*' --dir dl
+          cat dl/*.part-* | zstd -dcq -T0 > ref.sparse.img
+          rm -rf dl
+          simg2img ref.sparse.img ref.raw
+          rm -f ref.sparse.img
+          sudo mkdir -p /mnt/ref
+          sudo mount -o loop,ro ref.raw /mnt/ref
+
+      - name: 抽取两个被覆盖的文件
+        run: |
+          set -e
+          T=packaging/caihong-platform/tree
+          mkdir -p "$T/etc/bluetooth" "$T/usr/share/alsa/ucm2/conf.d/sm8650"
+          sudo cp -L /mnt/ref/etc/bluetooth/main.conf "$T/etc/bluetooth/main.conf"
+          sudo cp -L /mnt/ref/usr/share/alsa/ucm2/conf.d/sm8650/SM8650-MTP.conf \
+                     "$T/usr/share/alsa/ucm2/conf.d/sm8650/SM8650-MTP.conf"
+          sudo chown -R "$(id -u):$(id -g)" "$T"
+          echo "--- 抽到的文件 ---"
+          ls -l "$T/etc/bluetooth/main.conf" "$T/usr/share/alsa/ucm2/conf.d/sm8650/SM8650-MTP.conf"
+          echo "--- 内容自检 ---"
+          head -5 "$T/etc/bluetooth/main.conf"
+          head -5 "$T/usr/share/alsa/ucm2/conf.d/sm8650/SM8650-MTP.conf"
+          sz=$(stat -c%s "$T/etc/bluetooth/main.conf")
+          [ "$sz" -ge 100 ] || { echo "::error::bluetooth main.conf 尺寸不对（$sz）"; exit 1; }
+          sz2=$(stat -c%s "$T/usr/share/alsa/ucm2/conf.d/sm8650/SM8650-MTP.conf")
+          [ "$sz2" -ge 100 ] || { echo "::error::SM8650-MTP.conf 尺寸不对（$sz2）"; exit 1; }
+
+      - name: 写覆盖清单
+        run: |
+          set -e
+          sudo umount /mnt/ref || true
+          {
+            echo "# 线上镜像里被改写过的 apt 包文件（dpkg -V + 软链替换补扫）"
+            echo "# 格式：路径<TAB>所属包<TAB>处理方式"
+            printf '%s\t%s\t%s\n' /etc/bluetooth/main.conf bluez "收进 caihong-platform（Replaces: bluez）"
+            printf '%s\t%s\t%s\n' /usr/share/alsa/ucm2/conf.d/sm8650/SM8650-MTP.conf alsa-ucm-conf "收进 caihong-platform（Replaces: alsa-ucm-conf）"
+            printf '%s\t%s\t%s\n' /usr/bin/powerprofilesctl power-profiles-daemon "不保留（自编 PPD 已按决定废弃）"
+            printf '%s\t%s\t%s\n' /usr/libexec/power-profiles-daemon power-profiles-daemon "不保留（同上）"
+          } > packaging/overrides.tsv
+          cat packaging/overrides.tsv
+
+      - name: 给 control 加 Replaces
+        run: |
+          set -e
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path("packaging/caihong-platform/DEBIAN/control")
+          t = p.read_text(encoding="utf-8")
+          if "Replaces:" in t:
+              print("control 已有 Replaces，跳过")
+          else:
+              m = re.search(r"(?ms)^Depends:.*?(?=^[A-Z][A-Za-z-]*:)", t)
+              assert m, "找不到 Depends 段"
+              add = ("Replaces: bluez, alsa-ucm-conf\n"
+                     "# 上面两个包各自 ship 了 /etc/bluetooth/main.conf 与 SM8650-MTP.conf，\n"
+                     "# 线上镜像里这两份被设备适配层覆盖过。Debian 政策 7.6.1：Replaces 的包可以接管\n"
+                     "# 对方的 conffile，dpkg 装包时用我们的那份，不会报 trying to overwrite。\n")
+              t = t[:m.end()] + add + t[m.end():]
+              p.write_text(t, encoding="utf-8")
+              print("已加 Replaces")
+          PY
+          echo "--- control 现在 ---"
+          cat packaging/caihong-platform/DEBIAN/control
+
+      - name: 提交
+        run: |
+          set -e
+          git config user.name  'caihong-ci'
+          git config user.email 'caihong-ci@users.noreply.github.com'
+          git add packaging/caihong-platform/DEBIAN/control packaging/caihong-platform/tree packaging/overrides.tsv
+          if git diff --cached --quiet; then echo "无变化，不提交"; exit 0; fi
+          git commit -m 'P2: 把被覆盖的 bluez/UCM conffile 收进 caihong-platform（Replaces 接管）[skip ci]'
+          git push origin "HEAD:${{ github.ref_name }}"
