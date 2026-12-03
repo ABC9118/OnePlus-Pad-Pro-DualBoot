@@ -350,25 +350,38 @@ chmod 0644 "$ROOTFS/etc/xdg/powerdevilrc"
 cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-rtc-sync.service"
 [Unit]
 Description=Write system clock to RTC once time is synced
-After=time-sync.target
-Wants=time-sync.target
 ConditionPathExists=/dev/rtc0
 
 [Service]
 Type=oneshot
-# 网络校时可能比本服务稍晚几秒落地，等一会儿再写，避免把 1970 写进 RTC
-ExecStartPre=/bin/sleep 15
+# 以前靠 ExecStartPre=/bin/sleep 15 等网络校时落地，代价是 multi-user.target
+# 跟着多等 15 秒（systemd-analyze blame 实测 15.03 s，开机 22.4 s 里占一大半）。
+# 改成定时器：开机 60 s 后在后台写，完全退出启动事务。
+# 年份校验替代原来的 sleep：系统时间还停在 1970 时直接跳过，不写坏 RTC。
+ExecStartPre=/bin/sh -c 'test "$(date +%Y)" -ge 2025'
 ExecStart=/usr/sbin/hwclock --systohc
-RemainAfterExit=yes
+EOF
+
+cat << 'EOF' > "$ROOTFS/etc/systemd/system/caihong-rtc-sync.timer"
+[Unit]
+Description=Write system clock to RTC 60 s after boot
+
+[Timer]
+OnBootSec=60s
+Unit=caihong-rtc-sync.service
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=timers.target
 EOF
-chmod 0644 "$ROOTFS/etc/systemd/system/caihong-rtc-sync.service"
+chmod 0644 "$ROOTFS/etc/systemd/system/caihong-rtc-sync.service" \
+          "$ROOTFS/etc/systemd/system/caihong-rtc-sync.timer"
 
 mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
-for u in caihong-pen-button.service caihong-backlight-default.service caihong-rtc-sync.service; do
+for u in caihong-pen-button.service caihong-backlight-default.service; do
     ln -sf "/etc/systemd/system/$u" "$ROOTFS/etc/systemd/system/multi-user.target.wants/$u"
 done
+mkdir -p "$ROOTFS/etc/systemd/system/timers.target.wants"
+ln -sf /etc/systemd/system/caihong-rtc-sync.timer \
+       "$ROOTFS/etc/systemd/system/timers.target.wants/caihong-rtc-sync.timer"
 
 echo "[extras] 笔杆键 / 背光默认 / powerdevilrc / RTC 已铺入 $ROOTFS"
