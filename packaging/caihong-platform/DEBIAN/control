@@ -7,6 +7,10 @@ Section: admin
 Priority: optional
 Depends: systemd, udev, kmod, e2fsprogs, network-manager, bluez,
  alsa-ucm-conf, iio-sensor-proxy, python3, polkitd, zstd, dosfstools
+Replaces: bluez, alsa-ucm-conf
+# 上面两个包各自 ship 了 /etc/bluetooth/main.conf 与 SM8650-MTP.conf，
+# 线上镜像里这两份被设备适配层覆盖过。Debian 政策 7.6.1：Replaces 的包可以接管
+# 对方的 conffile，dpkg 装包时用我们的那份，不会报 trying to overwrite。
 Recommends: openssh-server, tuned
 Description: OnePlus Pad Pro (caihong) device support, desktop-agnostic
  Udev rules, systemd units, CLI helpers and system configuration for the
