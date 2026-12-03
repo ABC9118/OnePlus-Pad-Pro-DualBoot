@@ -25,6 +25,7 @@ concurrency:
 
 env:
   TAG: v0.2.0-2604-20261203-062727
+  BASE_DIR: releases/26.04/release
 
 jobs:
   verify:
@@ -40,7 +41,7 @@ jobs:
           command -v simg2img >/dev/null || sudo apt-get install -y --no-install-recommends android-sdk-libsparse-utils
           command -v zstd >/dev/null || sudo apt-get install -y --no-install-recommends zstd
 
-      - name: 基基线：参考镜像的 dpkg -l 与 enabled units
+      - name: 基线：参考镜像的 dpkg -l 与 enabled units
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -87,12 +88,13 @@ jobs:
         run: |
           set -e
           mkdir -p deploy/rootfs
-          URL="https://cdimage.ubuntu.com/ubuntu-base/26.04/"
+          URL="https://cdimage.ubuntu.com/ubuntu-base/$BASE_DIR/"
           BASE="$(curl -fsSL "$URL" | grep -oE 'ubuntu-base-[0-9.]+-base-arm64\.tar\.gz' | sort -u | tail -1)"
-          [ -n "$BASE" ] || { echo "::error::找不到 ubuntu-base"; exit 1; }
+          [ -n "$BASE" ] || { echo "::error::找不到 ubuntu-base（$URL）"; exit 1; }
           echo "base: $BASE"
           curl -fL --retry 3 -o "deploy/rootfs/$BASE" "$URL$BASE"
           echo "BASE_TARBALL=$PWD/deploy/rootfs/$BASE" >> "$GITHUB_ENV"
+          ls -lh "deploy/rootfs/$BASE"
 
       - name: 跑装配脚本
         run: |
