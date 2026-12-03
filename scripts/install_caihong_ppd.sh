@@ -6,11 +6,17 @@
 #   * 宿主本来就是 arm64，编出来的二进制与 26.04 rootfs 的 glibc 向前兼容；
 #   * 不用为了编译往镜像里塞 build-essential / meson / 一堆 -dev 包，省 200+ MB。
 #
-# 版本钉死在上游 commit 1a151ccd（0.30），带三片补丁（按顺序打）：
+# 版本钉死在上游 commit 1a151ccd（0.30），带四片补丁（按顺序打）：
 #   0001  新增 ppd-driver-qcom-cpufreq.c + 注册到构建与对象表
 #   0001b 头文件 ppd-driver-qcom-cpufreq.h 与 dbusmock 集成测试
-#   0002  balanced 档由「不限制」改为「最高频的 80%」，避免日常档一有负载就冲顶
-#         没有前两片，平板上只看得到 placeholder 两档，选 performance 也没效果。
+#   0002  balanced 档 CPU 由「不限制」改为「最高频的 60%」，避免日常档一有负载就冲顶
+#   0003  balanced 档 GPU 也加帽（最高频的 80%），此前 balanced 的 GPU 是满速
+#         没有这些补丁，平板上只看得到 placeholder 两档，选 performance 也没效果。
+#
+# 三档最终数值（CPU 上限 / GPU 上限）：
+#   power-saver  30% / 50%
+#   balanced     60% / 80%
+#   performance  满速（含 boost）
 set -euo pipefail
 
 ROOTFS="${1:?用法: $0 <ROOTFS>}"
@@ -71,12 +77,13 @@ tar -xzf ppd.tar.gz -C src --strip-components=1
 
 cd src
 for p in 0001-qcom-cpufreq-driver.patch 0001b-qcom-header-and-tests.patch \
-         0002-balanced-percent-80.patch; do
+         0002-balanced-percent-80.patch 0003-gpu-balanced-percent.patch; do
     [ -f "$PPD_SRC_DIR/$p" ] || { echo "[FATAL] 缺补丁 $PPD_SRC_DIR/$p" >&2; exit 1; }
 done
 patch -p1 --batch < "$PPD_SRC_DIR/0001-qcom-cpufreq-driver.patch"
 patch -p1 --batch < "$PPD_SRC_DIR/0001b-qcom-header-and-tests.patch"
 patch -p1 --batch < "$PPD_SRC_DIR/0002-balanced-percent-80.patch"
+patch -p1 --batch < "$PPD_SRC_DIR/0003-gpu-balanced-percent.patch"
 
 meson setup build \
     --prefix=/usr \

@@ -2,12 +2,12 @@
 +++ b/src/ppd-driver-qcom-cpufreq.c	2026-12-02 23:52:59.550902509 +0800
 @@ -64,6 +64,11 @@
   * environment, see the packaging README. */
- #define POWER_SAVER_PERCENT 70
+ #define POWER_SAVER_PERCENT 30
  
 +/* Highest frequency usable in balanced, as a percentage of the policy
-+ * maximum. Caihong ships balanced capped at 80% so the tablet does not jump
++ * maximum. Caihong ships balanced capped at 60% so the tablet does not jump
 + * straight to the top OPP when the user picks the "normal" profile. */
-+#define BALANCED_PERCENT 80
++#define BALANCED_PERCENT 60
 +
  /* Highest GPU clock in power-saver, as a percentage of the GPU maximum. */
  #define GPU_POWER_SAVER_PERCENT 50

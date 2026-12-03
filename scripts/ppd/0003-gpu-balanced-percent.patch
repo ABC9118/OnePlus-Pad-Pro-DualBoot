@@ -1,0 +1,86 @@
+diff --git a/src/ppd-driver-qcom-cpufreq.c b/src/ppd-driver-qcom-cpufreq.c
+index 91f7798..afe7650 100644
+--- a/src/ppd-driver-qcom-cpufreq.c
++++ b/src/ppd-driver-qcom-cpufreq.c
+@@ -72,6 +72,9 @@
+ /* Highest GPU clock in power-saver, as a percentage of the GPU maximum. */
+ #define GPU_POWER_SAVER_PERCENT 50
+ 
++/* Highest GPU clock in balanced, as a percentage of the GPU maximum. */
++#define GPU_BALANCED_PERCENT 80
++
+ /* Refuse nonsensical caps from the environment: below 10% the device is not
+  * usable, and above 100% a cap would be a no-op. */
+ #define MIN_POWER_SAVER_PERCENT 10
+@@ -92,6 +95,7 @@ typedef struct
+   char  *path;
+   guint  max_freq;
+   guint  power_saver_max_freq;
++  guint  balanced_max_freq;
+ } PpdQcomDevfreq;
+ 
+ struct _PpdDriverQcomCpufreq
+@@ -105,6 +109,7 @@ struct _PpdDriverQcomCpufreq
+   gboolean        has_gpu;
+   guint           cpu_power_saver_percent;
+   guint           gpu_power_saver_percent;
++  guint           gpu_balanced_percent;
+ };
+ 
+ G_DEFINE_TYPE (PpdDriverQcomCpufreq, ppd_driver_qcom_cpufreq, PPD_TYPE_DRIVER_CPU)
+@@ -296,7 +301,8 @@ policy_init (const char     *policy_dir,
+ static gboolean
+ devfreq_init (const char     *devfreq_dir,
+               PpdQcomDevfreq *devfreq,
+-              guint           power_saver_percent_value)
++              guint           power_saver_percent_value,
++              guint           balanced_percent_value)
+ {
+   g_autofree char *available_freqs_path = NULL;
+   g_autofree char *max_freq_path = NULL;
+@@ -324,9 +330,14 @@ devfreq_init (const char     *devfreq_dir,
+                                                    devfreq->max_freq,
+                                                    power_saver_percent_value);
+   devfreq->power_saver_max_freq = MAX (devfreq->power_saver_max_freq, min_freq);
+-
+-  g_debug ("Found GPU devfreq device %s: max %u, power-saver max %u",
+-           devfreq->path, devfreq->max_freq, devfreq->power_saver_max_freq);
++  devfreq->balanced_max_freq = capped_max_freq (available_freqs_path,
++                                                devfreq->max_freq,
++                                                balanced_percent_value);
++  devfreq->balanced_max_freq = MAX (devfreq->balanced_max_freq, min_freq);
++
++  g_debug ("Found GPU devfreq device %s: max %u, power-saver max %u, balanced max %u",
++           devfreq->path, devfreq->max_freq, devfreq->power_saver_max_freq,
++           devfreq->balanced_max_freq);
+   return TRUE;
+ }
+ 
+@@ -354,7 +365,8 @@ gpu_probe (PpdDriverQcomCpufreq *self)
+       continue;
+ 
+     path = g_build_filename (devfreq_dir, dirname, NULL);
+-    if (!devfreq_init (path, &gpu, self->gpu_power_saver_percent))
++    if (!devfreq_init (path, &gpu, self->gpu_power_saver_percent,
++                       self->gpu_balanced_percent))
+       continue;
+ 
+     self->gpu = gpu;
+@@ -390,6 +402,8 @@ ppd_driver_qcom_cpufreq_probe (PpdDriver *driver)
+     power_saver_percent ("PPD_QCOM_CPU_BALANCED_PERCENT", BALANCED_PERCENT);
+   self->gpu_power_saver_percent =
+     power_saver_percent ("PPD_QCOM_GPU_POWER_SAVER_PERCENT", GPU_POWER_SAVER_PERCENT);
++  self->gpu_balanced_percent =
++    power_saver_percent ("PPD_QCOM_GPU_BALANCED_PERCENT", GPU_BALANCED_PERCENT);
+ 
+   self->policies = g_array_new (FALSE, FALSE, sizeof (PpdQcomPolicy));
+   g_array_set_clear_func (self->policies, (GDestroyNotify) policy_clear);
+@@ -493,6 +507,8 @@ apply_profile (PpdDriverQcomCpufreq *self,
+       max_freq = self->gpu.power_saver_max_freq;
+       break;
+     case PPD_PROFILE_BALANCED:
++      max_freq = self->gpu.balanced_max_freq;
++      break;
+     case PPD_PROFILE_PERFORMANCE:
+     default:
+       max_freq = self->gpu.max_freq;
