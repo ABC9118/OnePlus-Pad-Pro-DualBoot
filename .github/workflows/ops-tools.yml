@@ -1,10 +1,11 @@
-# 运维工具箱：往 ops/ops.cmd 写两行（第 1 行 = 命令，第 2 行 = 参数）并 push 即触发
+# 运维工具箱：往 ops/ops.cmd 写多行（第 1 行 = 命令，第 2 行 = 参数）并 push 即触发
 #
-#   log   <run_id>          本仓 run 失败 step 日志→ ops/logs/<run_id>.log
-#   logx  <repo> <run_id>   同上，但取任意仓库（如 caihong-debs）
-#   panel <url>             从 url 拉 caihong-control-center 覆盖入仓
-#   patch                   跑 ops/patch.sh（打补丁 + 语法校验 + 报告入仓）
-#   build <release_tag>     dispatch main.yml（26.04 / rootfs / deb / publish）
+#   log      <run_id>        本仓 run 失败 step 日志→ ops/logs/<run_id>.log
+#   logx     <repo> <run_id> 同上，但取任意仓库
+#   panel    <url>           从 url 拉 caihong-control-center 覆盖入仓
+#   patch                    跑 ops/patch.sh（打补丁 + 语法校验 + 报告入仓）
+#   build    <release_tag>   dispatch main.yml（26.04 / rootfs / deb / publish）
+#   dispatch <workflow.yml>  通用 dispatch；第 3 行起每行一个 key=value（转成 -f）
 name: ops-tools
 
 on:
@@ -102,7 +103,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.c.outputs.arg }}
-          DEBS_TAG: ${{ steps.c.outputs.arg }}
         run: |
           set -euo pipefail
           DEBS="$(sed -n '3p' ops/ops.cmd | tr -d '\r' | tr -d '[:space:]')"
@@ -114,6 +114,27 @@ jobs:
           sleep 8
           gh run list --repo "$GITHUB_REPOSITORY" --workflow main.yml --limit 3 \
             --json databaseId,status,createdAt,headSha
+
+      - name: Dispatch any workflow
+        if: steps.c.outputs.cmd == 'dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WF: ${{ steps.c.outputs.arg }}
+        run: |
+          set -euo pipefail
+          WF="$(echo "$WF" | tr -d '[:space:]')"
+          ARGS=()
+          while IFS= read -r line; do
+            line="$(echo "$line" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            [ -z "$line" ] && continue
+            case "$line" in \#*) continue ;; esac
+            ARGS+=(-f "$line")
+          done < <(tail -n +3 ops/ops.cmd)
+          echo "触发 $WF 参数: ${ARGS[*]}"
+          gh workflow run "$WF" --repo "$GITHUB_REPOSITORY" --ref feat/deb-packaging "${ARGS[@]}"
+          sleep 10
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow "$WF" --limit 2 \
+            --json databaseId,status,createdAt
 
       - name: Commit result
         run: |
