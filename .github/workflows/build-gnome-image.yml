@@ -36,7 +36,7 @@ on:
       deb_tag:
         description: 'caihong-debs 的 Release tag（g3 用）'
         required: false
-        default: 'apt-0.20261204.7'
+        default: 'apt-0.20261204.8'
       publish:
         description: 'g3 是否建 Release（true/false）'
         required: false
@@ -113,7 +113,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             squashfs-tools rsync e2fsprogs util-linux zstd \
             android-sdk-libsparse-utils dpkg-dev
-          for t in unsquashfs rsync mkfs.ext4 e2fsck img2simg simg2img zstd split dpkg-scanpackages; do
+          for t in unsquashfs rsync mkfs.ext4 e2fsck img2simg simg2img zstd split dpkg-scanpackages timeout; do
             command -v "$t" >/dev/null || { echo "::error::缺工具 $t"; exit 1; }
           done
           {
@@ -190,6 +190,37 @@ jobs:
           # 否则报 dir_scan: failed to make directory .../layer/zh, No such file or directory
           mkdir -p "$LAYER"
 
+          FLAGS=""
+          if unsquashfs -help 2>&1 | grep -q -- '-no-progress'; then FLAGS="-no-progress"; fi
+          echo "unsquashfs flags: [$FLAGS]"
+
+          # unsquashfs 4.6.1 的并行解压（-processors N）在 xz 压缩的 squashfs 上会偶发死锁：
+          # run #11 卡在“解底包”35 分钟零推进（步骤时间戳停在 13:28:56 不再前进）。
+          # 策略：先并行解，带 15 分钟硬超时；超时/失败就清空目标目录、退回单线程重解。
+          # 单线程慢但不会死锁，且总耗时仍在 step 预算内。
+          run_unsq() {
+            src="$1"; dst="$2"; log="$3"; label="$4"
+            mkdir -p "$(dirname "$dst")"
+            t0=$(date +%s)
+            if sudo timeout 900 unsquashfs $FLAGS -processors "$(nproc)" -d "$dst" "$src" > "$log" 2>&1; then
+              echo "[$label] 并行解压完成，用时 $(( $(date +%s) - t0 ))s"
+              tail -3 "$log"
+              return 0
+            fi
+            echo "[$label] 并行解压失败或超时（$(( $(date +%s) - t0 ))s），清空后单线程重试"
+            { echo; echo "## 并行解压失败或超时（$label）"; echo '```'; tail -12 "$log"; echo '```'; } >> "$REPORT"
+            sudo rm -rf "$dst"
+            mkdir -p "$(dirname "$dst")"
+            t1=$(date +%s)
+            if sudo timeout 2400 unsquashfs $FLAGS -processors 1 -d "$dst" "$src" > "$log.retry" 2>&1; then
+              echo "[$label] 单线程解压完成，用时 $(( $(date +%s) - t1 ))s"
+              return 0
+            fi
+            echo "[$label] 单线程也失败"
+            { echo; echo "## 单线程解压也失败（$label）"; echo '```'; tail -30 "$log.retry"; echo '```'; } >> "$REPORT"
+            return 1
+          }
+
           {
             echo
             echo '## 解压前'
@@ -202,34 +233,27 @@ jobs:
           unsquashfs -s "$M/minimal.squashfs" > "$RUNNER_TEMP/sb.log" 2>&1 || true
           { echo; echo '## squashfs superblock'; echo '```'; head -14 "$RUNNER_TEMP/sb.log"; echo '```'; } >> "$REPORT"
 
-          FLAGS=""
-          if unsquashfs -help 2>&1 | grep -q -- '-no-progress'; then FLAGS="-no-progress"; fi
-          echo "unsquashfs flags: [$FLAGS]"
-
-          if ! sudo unsquashfs $FLAGS -processors "$(nproc)" -d "$ROOTFS" "$M/minimal.squashfs" > "$LOG1" 2>&1; then
+          if ! run_unsq "$M/minimal.squashfs" "$ROOTFS" "$LOG1" "minimal"; then
             echo '::error::unsquashfs minimal.squashfs 失败'
-            { echo; echo '## 解压失败日志（minimal.squashfs）'; echo '```'; tail -40 "$LOG1"; echo '```'; } >> "$REPORT"
             exit 1
           fi
-          tail -6 "$LOG1"
           echo "::group::底包已解"
           sudo du -sh "$ROOTFS"
           echo "::endgroup::"
 
           if [ -f "$M/minimal.zh.squashfs" ]; then
-            if sudo unsquashfs $FLAGS -processors "$(nproc)" -d "$LAYER/zh" "$M/minimal.zh.squashfs" > "$RUNNER_TEMP/unsq2.log" 2>&1; then
+            if run_unsq "$M/minimal.zh.squashfs" "$LAYER/zh" "$RUNNER_TEMP/unsq2.log" "zh"; then
               sudo rsync -aHAX --numeric-ids "$LAYER/zh/" "$ROOTFS/"
               echo "中文层已叠"
             else
               echo '::warning::中文层解压失败，已跳过'
-              { echo; echo '## 中文层失败日志'; echo '```'; tail -20 "$RUNNER_TEMP/unsq2.log"; echo '```'; } >> "$REPORT"
             fi
           else
             echo '::warning::minimal.zh.squashfs 不存在，跳过中文层'
           fi
 
           if [ "$STACK_STANDARD" = "true" ] && [ -f "$M/minimal.standard.squashfs" ]; then
-            if sudo unsquashfs $FLAGS -processors "$(nproc)" -d "$LAYER/std" "$M/minimal.standard.squashfs" > "$RUNNER_TEMP/unsq3.log" 2>&1; then
+            if run_unsq "$M/minimal.standard.squashfs" "$LAYER/std" "$RUNNER_TEMP/unsq3.log" "standard"; then
               sudo rsync -aHAX --numeric-ids "$LAYER/std/" "$ROOTFS/"
               echo "standard 层已叠"
             else
