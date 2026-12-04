@@ -1,11 +1,10 @@
 # caihong GNOME 产线（独立于 KDE 线，不改 scripts/p26/build_rootfs.sh、不改 legacy/）
 #
-# G2：真解 squashfs → 叠中文层 → 清理 live 残留 → 断言 → 出 ext4（不装 caihong 包）。
+# G2：真解 squashfs → 叠中文层 → 清理 live 残留 → 建账户 → 断言 → 出 ext4。
 #
 # 依据 G1 实测（ops/g1-report.md）：26.04.1 桌面 arm64 ISO 没有 casper/filesystem.squashfs，
 # 而是 install-sources.yaml + 多层 squashfs；其中 casper/minimal.squashfs 单层就含
 # gnome-shell / gdm3 / rsync，其余 minimal.standard.* 与 minimal.<lang> 均为增量层。
-# 因此底包固定取 minimal.squashfs，中文再叠 minimal.zh.squashfs。
 name: build-gnome-image
 
 on:
@@ -77,7 +76,6 @@ jobs:
           [ "$ok" = 1 ] || { echo '::error::apt-get update 连续失败'; exit 1; }
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq squashfs-tools rsync e2fsprogs util-linux
           command -v unsquashfs
-          command -v rsync
           {
             echo
             echo '## 工具'
@@ -127,7 +125,6 @@ jobs:
           set -uo pipefail
           sudo mkdir -p /mnt/iso
           sudo mount -o loop,ro "$RUNNER_TEMP/iso/$NAME" /mnt/iso || { echo '::error::mount ISO 失败'; exit 1; }
-          ls -lh /mnt/iso/casper/minimal.squashfs /mnt/iso/casper/minimal.zh.squashfs
           {
             echo
             echo '## 挂载'
@@ -212,7 +209,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/iso" "$RUNNER_TEMP/layer" || true
           df -h / | sed -n '1,2p'
 
-      - name: 清理 live 残留
+      - name: 清理 live 残留 + 建账户
         run: |
           set -uo pipefail
           R="$RUNNER_TEMP/rootfs"
@@ -263,6 +260,28 @@ jobs:
           printf 'PARTLABEL=linux / ext4 defaults 0 1\n' | sudo tee "$R/etc/fstab" >/dev/null
           note "fstab 覆盖"
 
+          # 建账户：交接单清理清单只写“删 ubuntu”（live 用户抢 uid 1000），
+          # 但删完必须重建，否则 GDM 无账户可登。与 KDE 线保持 ubuntu/ubuntu。
+          # /dev 用最小设备集 mknod，不 bind 宿主 /dev（硬纪律）。
+          if ! grep -q '^ubuntu:' "$R/etc/passwd"; then
+            for spec in "null:1:3" "zero:1:5" "random:1:8" "urandom:1:9" "tty:5:0"; do
+              name="${spec%%:*}"; rest="${spec#*:}"
+              maj="${rest%%:*}"; min="${rest#*:}"
+              [ -e "$R/dev/$name" ] || sudo mknod -m 666 "$R/dev/$name" c "$maj" "$min" 2>/dev/null || true
+            done
+            if sudo chroot "$R" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
+                 useradd -m -u 1000 -s /bin/bash \
+                 -G sudo,video,render,audio,input,bluetooth,netdev,plugdev,adm ubuntu >>"$LOG" 2>&1; then
+              note "useradd ubuntu (uid 1000)"
+            else
+              note "useradd 失败，见下方日志"
+            fi
+            echo "ubuntu:ubuntu" | sudo chroot "$R" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin chpasswd >>"$LOG" 2>&1 \
+              && note "chpasswd ubuntu:ubuntu" || note "chpasswd ubuntu 失败"
+            echo "root:root" | sudo chroot "$R" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin chpasswd >>"$LOG" 2>&1 \
+              && note "chpasswd root:root" || note "chpasswd root 失败"
+          fi
+
           sudo systemctl --root="$R" set-default graphical.target 2>>"$LOG" || {
             sudo ln -sfn /usr/lib/systemd/system/graphical.target "$R/etc/systemd/system/default.target"
             note "systemctl --root 失败，用软链兜底"
@@ -289,23 +308,27 @@ jobs:
             echo '| --- | --- |'
           } >> "$REPORT"
 
-          chk "gnome-shell 存在"   "test -x $R/usr/bin/gnome-shell"
-          chk "gdm3 存在"          "test -x $R/usr/sbin/gdm3 || test -x $R/usr/bin/gdm3"
-          chk "rsync 存在"         "test -x $R/usr/bin/rsync"
-          chk "passwd 无 ubuntu"   "! grep -q '^ubuntu:' $R/etc/passwd"
-          chk "无 /etc/casper.conf" "! test -e $R/etc/casper.conf"
-          chk "machine-id 为 0 字节" "test ! -s $R/etc/machine-id"
-          chk "hostname 为 caihong"  "grep -qx caihong $R/etc/hostname"
+          chk "gnome-shell 存在"        "test -x $R/usr/bin/gnome-shell"
+          chk "gdm3 存在"              "test -x $R/usr/sbin/gdm3 -o -x $R/usr/bin/gdm3"
+          chk "rsync 存在"             "test -x $R/usr/bin/rsync"
+          chk "ubuntu 用户 uid 1000"    "grep -q '^ubuntu:x:1000:' $R/etc/passwd"
+          chk "ubuntu 在 sudo 组"       "grep -q '^sudo:.*ubuntu' $R/etc/group"
+          chk "ubuntu 有密码条目"       "grep -q '^ubuntu:' $R/etc/shadow"
+          chk "ubuntu 家目录存在"       "test -d $R/home/ubuntu"
+          chk "无 /etc/casper.conf"     "! test -e $R/etc/casper.conf"
+          chk "machine-id 为 0 字节"    "test ! -s $R/etc/machine-id"
+          chk "hostname 为 caihong"      "grep -qx caihong $R/etc/hostname"
           chk "fstab 为 PARTLABEL=linux" "grep -qx 'PARTLABEL=linux / ext4 defaults 0 1' $R/etc/fstab"
-          chk "default.target -> graphical" "readlink -f $R/etc/systemd/system/default.target | grep -q graphical.target"
-          chk "dpkg 数据库保留"     "test -s $R/var/lib/dpkg/status"
+          chk "default.target graphical" "readlink -f $R/etc/systemd/system/default.target | grep -q graphical.target"
+          chk "dpkg 数据库保留"         "test -s $R/var/lib/dpkg/status"
 
           {
             echo
             echo '## 树内事实'
             echo '```'
             echo "gnome-shell: $(ls -l $R/usr/bin/gnome-shell 2>/dev/null || echo MISSING)"
-            echo "gdm3:        $(ls -l $R/usr/sbin/gdm3 $R/usr/bin/gdm3 2>/dev/null | head -1 || echo MISSING)"
+            echo "gdm3:        $(ls -l $R/usr/sbin/gdm3 2>/dev/null || ls -l $R/usr/bin/gdm3 2>/dev/null || echo MISSING)"
+            echo "ubuntu 条目: $(grep '^ubuntu:' $R/etc/passwd 2>/dev/null || echo MISSING)"
             echo "dpkg 包数:   $(grep -c '^Package:' $R/var/lib/dpkg/status 2>/dev/null || echo 0)"
             echo "rootfs 体积: $(sudo du -sh $R 2>/dev/null | cut -f1)"
             echo '```'
