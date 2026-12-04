@@ -293,7 +293,7 @@ rm -f "$ROOTFS/usr/local/bin/caihong-im-auto" \
       "$ROOTFS/etc/systemd/user/caihong-im-auto.service" \
       "$ROOTFS/etc/systemd/user/plasma-workspace-wayland.target.wants/caihong-im-auto.service" \
       "$ROOTFS/etc/systemd/user/graphical-session.target.wants/caihong-im-auto.service"
-chroot "$ROOTFS" apt-get purge -y maliit-keyboard maliit-framework maliit-server-qt5 libmaliit-plugins2 qt6-virtualkeyboard-plugin libqt6virtualkeyboard6 qml6-module-qtquick-virtualkeyboard 2>/dev/null || true
+chroot "$ROOTFS" apt-get purge -y maliit-keyboard maliit-framework maliit-server-qt5 libmaliit-plugins2 2>/dev/null || true
 
 # Ensure dynamic linker finds /usr/local/lib/caihong-ssc and /usr/local/lib
 cat << 'EOF' > "$ROOTFS/etc/ld.so.conf.d/caihong.conf"
@@ -513,7 +513,6 @@ Session=plasma.desktop
 Relogin=false
 
 [General]
-InputMethod=qtvirtualkeyboard
 
 [Wayland]
 EnableHiDPI=true
