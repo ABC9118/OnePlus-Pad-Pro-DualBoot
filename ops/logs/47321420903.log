@@ -1,0 +1,133 @@
+# ABC9118/caihong-debs run 47321420903 2026-12-04T11:06:30Z lines=131
+
+build	组装 staging（按 dpkg 归属抓文件）	﻿2026-12-04T11:04:19.5273346Z ##[group]Run set -e
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5273989Z ^[[36;1mset -e^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5274421Z ^[[36;1mROOT=/mnt/root^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5275081Z ^[[36;1mfor d in packaging/*/; do^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5275585Z ^[[36;1m  pkg=$(basename "$d")^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5276069Z ^[[36;1m  [ -f "$d/DEBIAN/control" ] || continue^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5276638Z ^[[36;1m  mkdir -p "staging/$pkg"^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5277134Z ^[[36;1m  sudo cp -a "$d/DEBIAN" "staging/$pkg/"^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5277739Z ^[[36;1m  [ -d "$d/tree" ] && sudo cp -a "$d/tree/." "staging/$pkg/"^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5278397Z ^[[36;1mdone^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5278889Z ^[[36;1mdf -h / | tail -1^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5279543Z ^[[36;1mfor d in packaging/*/; do^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5280132Z ^[[36;1m  pkg=$(basename "$d")^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5280628Z ^[[36;1m  [ -f "$d/DEBIAN/control" ] || continue^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5281201Z ^[[36;1m  lst="$ROOT/var/lib/dpkg/info/$pkg.list"^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5281723Z ^[[36;1m  if [ ! -f "$lst" ]; then^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5282346Z ^[[36;1m    echo "$pkg: 镜像里没装，只出 tree 内容"^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5282874Z ^[[36;1m    continue^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5283341Z ^[[36;1m  fi^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5283794Z ^[[36;1m  sed 's|^/||' "$lst" > "/tmp/l.$pkg"^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5284348Z ^[[36;1m  n=$(wc -l < "/tmp/l.$pkg")^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5284836Z ^[[36;1m  sudo mkdir -p "staging/$pkg"^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5285450Z ^[[36;1m  if ! sudo tar -C "$ROOT" --no-recursion -cf - -T "/tmp/l.$pkg" 2>/dev/null \^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5286126Z ^[[36;1m       | sudo tar -C "staging/$pkg" -xpf - 2>/dev/null; then^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5286706Z ^[[36;1m    echo "::error::$pkg 从镜像抽文件失败"^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5287219Z ^[[36;1m    exit 1^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5399206Z ^[[36;1m  fi^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5399893Z ^[[36;1m  echo "$pkg <- $n 个路径, staging $(du -sh "staging/$pkg" | cut -f1)"^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5400291Z ^[[36;1mdone^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5400577Z ^[[36;1mfor d in packaging/*/; do^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5400929Z ^[[36;1m  pkg=$(basename "$d")^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5401263Z ^[[36;1m  [ -f "$d/DEBIAN/control" ] || continue^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5401844Z ^[[36;1m  [ -d "$d/tree" ] && sudo cp -a "$d/tree/." "staging/$pkg/"^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5402241Z ^[[36;1mdone^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5402564Z ^[[36;1m# 跨包文件去重：packaging/<pkg>/tree 是新打包的唯一事实来源；从旧镜像 .list^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5402933Z ^[[36;1m# 抓来的文件若与某包 tree 显式携带的普通文件路径重复（典型：^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5403373Z ^[[36;1m# etc/environment.d/90-caihong-display.conf 同时被 platform 旧 .list 与 kde tree^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5403880Z ^[[36;1m# 携带，dpkg 装到第二个包时直接 overwrite 报错），保留 tree 属主，从其余 staging 包删除。^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5404260Z ^[[36;1msudo python3 - <<'PY'^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5404551Z ^[[36;1mimport os^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5404829Z ^[[36;1mstaging = "staging"^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5405320Z ^[[36;1mpkgs = sorted(p for p in os.listdir(staging) if os.path.isdir(os.path.join(staging, p)))^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5405808Z ^[[36;1mdef payload_rel(root, f, base):^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5406210Z ^[[36;1m    rel = os.path.relpath(os.path.join(root, f), base)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5406649Z ^[[36;1m    # DEBIAN/ 是每个包各自的控制元数据（control/postinst…），不是安装到根文件系统的载荷，^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5407057Z ^[[36;1m    # 不能按相对路径跨包判重；只统计 etc/ usr/ var/ lib/ 等真实载荷。^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5407543Z ^[[36;1m    return None if rel == "DEBIAN" or rel.startswith("DEBIAN/") else rel^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5407962Z ^[[36;1mtree_owner = {}^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5408251Z ^[[36;1mfor p in pkgs:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5408566Z ^[[36;1m    td = os.path.join("packaging", p, "tree")^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5408916Z ^[[36;1m    if os.path.isdir(td):^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5409255Z ^[[36;1m        for root, _, files in os.walk(td):^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5409774Z ^[[36;1m            for f in files:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5410120Z ^[[36;1m                rel = payload_rel(root, f, td)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5410461Z ^[[36;1m                if rel:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5410820Z ^[[36;1m                    tree_owner.setdefault(rel, []).append(p)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5411426Z ^[[36;1mowners = {}^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5411778Z ^[[36;1mfor p in pkgs:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5412072Z ^[[36;1m    base = os.path.join(staging, p)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5412423Z ^[[36;1m    for root, _, files in os.walk(base):^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5412761Z ^[[36;1m        for f in files:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5413079Z ^[[36;1m            rel = payload_rel(root, f, base)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5413408Z ^[[36;1m            if rel:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5413731Z ^[[36;1m                owners.setdefault(rel, []).append(p)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5414083Z ^[[36;1mremoved = []^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5414365Z ^[[36;1mfor rel, ps in owners.items():^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5414692Z ^[[36;1m    if len(ps) <= 1:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5415003Z ^[[36;1m        continue^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5415361Z ^[[36;1m    tree_ps = [p for p in ps if p in tree_owner.get(rel, [])]^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5415816Z ^[[36;1m    keeper = sorted(tree_ps)[0] if tree_ps else sorted(ps)[0]^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5416185Z ^[[36;1m    for p in ps:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5416493Z ^[[36;1m        if p == keeper:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5416811Z ^[[36;1m            continue^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5417139Z ^[[36;1m        fp = os.path.join(staging, p, rel)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5417506Z ^[[36;1m        if os.path.isfile(fp) or os.path.islink(fp):^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5417915Z ^[[36;1m            os.remove(fp)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5418294Z ^[[36;1m            removed.append(f"{p}:{rel} -> keep {keeper}")^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5418685Z ^[[36;1m        d = os.path.dirname(fp)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5419044Z ^[[36;1m        base = os.path.join(staging, p)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5419658Z ^[[36;1m        while d != base and d.startswith(base) and os.path.isdir(d) and not os.listdir(d):^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5420125Z ^[[36;1m            os.rmdir(d)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5420465Z ^[[36;1m            d = os.path.dirname(d)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5420804Z ^[[36;1mprint(f"跨包重复文件去重 {len(removed)} 个：")^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5421154Z ^[[36;1mfor x in removed:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5421458Z ^[[36;1m    print("  rm", x)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5421734Z ^[[36;1mleft = {}^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5422007Z ^[[36;1mfor p in pkgs:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5422296Z ^[[36;1m    base = os.path.join(staging, p)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5422635Z ^[[36;1m    for root, _, files in os.walk(base):^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5422976Z ^[[36;1m        for f in files:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5423307Z ^[[36;1m            rel = payload_rel(root, f, base)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5423644Z ^[[36;1m            if rel:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5423967Z ^[[36;1m                left.setdefault(rel, []).append(p)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5424370Z ^[[36;1mbad = {r: ps for r, ps in left.items() if len(ps) > 1}^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5424734Z ^[[36;1mif bad:^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5425032Z ^[[36;1m    for r, ps in bad.items():^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5425411Z ^[[36;1m        print("::error::去重后仍重复:", r, ps)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5425773Z ^[[36;1m    raise SystemExit(1)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5426081Z ^[[36;1mPY^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5426460Z ^[[36;1m# caihong-slotctl 现由 caihong-boot 包自带静态二进制；platform 从旧镜像 .list 抓到的^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5426992Z ^[[36;1m# /usr/local/bin/caihong-slotctl 必须剔除，否则与 caihong-boot 同路径 dpkg 覆盖冲突。^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5427489Z ^[[36;1msudo rm -f staging/caihong-platform/usr/local/bin/caihong-slotctl^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5427966Z ^[[36;1msudo mkdir -p staging/caihong-kernel/usr/share/caihong^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5428435Z ^[[36;1mBOOT_SHA=$(sha256sum dist/caihong-boot-linux.img | cut -d' ' -f1)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5428878Z ^[[36;1mKREL=$(cat packaging/caihong-kernel/VERSION)^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5429518Z ^[[36;1msudo tee staging/caihong-kernel/usr/share/caihong/kernel.json >/dev/null <<EOF^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5429986Z ^[[36;1m{^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5430268Z ^[[36;1m  "release": "$KREL",^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5430619Z ^[[36;1m  "image_tag": "v0.2.0-2604-20261204-071914",^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5431152Z ^[[36;1m  "boot_img": "caihong-boot-linux.img",^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5431520Z ^[[36;1m  "boot_img_sha256": "$BOOT_SHA",^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5431984Z ^[[36;1m  "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5432328Z ^[[36;1m}^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5432597Z ^[[36;1mEOF^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5432914Z ^[[36;1msudo chown -R "$(id -u):$(id -g)" staging^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5433267Z ^[[36;1msudo umount /mnt/root^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5433570Z ^[[36;1mrm -f rootfs.raw^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5433895Z ^[[36;1mdu -sh staging/* | sort -h | tail -8^[[0m
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5462927Z shell: /usr/bin/bash -e {0}
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5463270Z env:
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5463592Z   IMAGE_REPO: ABC9118/OnePlus-Pad-Pro-DualBoot
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5463949Z   SUITE: stable
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5464226Z   CODENAME: resolute
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5464521Z   ORIGIN: caihong
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5464863Z   FPR: 4CC3E771080734B8B16406994422567543EC18AE
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5465219Z   VERSION: 0.20261204.6
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.5465520Z ##[endgroup]
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.6738118Z /dev/mapper/cow-root  145G   63G   82G  44% /
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.6909973Z caihong-audio <- 15 个路径, staging 68K
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.7076569Z ##[error]caihong-boot 从镜像抽文件失败
+build	组装 staging（按 dpkg 归属抓文件）	2026-12-04T11:04:19.7083705Z ##[error]Process completed with exit code 1.
