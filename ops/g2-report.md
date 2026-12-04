@@ -1,4 +1,4 @@
-# G2 叠层报告 2026-12-04T12:31:35Z
+# G2 叠层报告 2026-12-04T12:43:39Z
 
 ## 环境
 ```
@@ -121,7 +121,8 @@ Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/runner/work/_temp/
 | rsync 存在 | PASS |
 | ubuntu 用户 uid 1000 | PASS |
 | ubuntu 在 sudo 组 | PASS |
-| ubuntu 有密码条目 | **FAIL** |
+| ubuntu 有密码条目 | PASS |
+| ubuntu 密码非空非锁 | PASS |
 | ubuntu 家目录存在 | PASS |
 | 无 /etc/casper.conf | PASS |
 | machine-id 为 0 字节 | PASS |
@@ -135,6 +136,7 @@ Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/runner/work/_temp/
 gnome-shell: -rwxr-xr-x 1 root root 68360 Jul 30 08:18 /home/runner/work/_temp/rootfs/usr/bin/gnome-shell
 gdm3:        -rwxr-xr-x 1 root root 396056 Jun 22 16:05 /home/runner/work/_temp/rootfs/usr/sbin/gdm3
 ubuntu 条目: ubuntu:x:1000:1000::/home/ubuntu:/bin/bash
+shadow 条目: ubuntu:$y$j9T$QqT8mAgKJteCjmDUbuwLu/$Fx8fM0netaLJQqRmRdMpaFewNvtonDRoPcANKuMJ0D6
 dpkg 包数:   1531
 rootfs 体积: 6.1G
 ```
@@ -146,5 +148,5 @@ raw   bytes : 8858370048
 raw   human : 8.3G
 label       : linux
 e2fsck -fn  : OK
-sha256      : 6ca84192249616542d2ede24089908c87c126abc8c70079589491db8d71de647
+sha256      : 404566a9afdb403a748f21247f77c7f923135bd272350bbaae81a7919722e73b
 ```
