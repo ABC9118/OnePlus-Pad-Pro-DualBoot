@@ -150,7 +150,7 @@ if [ ! -x "$ROOTFS/usr/bin/plasmashell" ]; then
         kscreen libkscreen-bin libqt6sensors6 \
         plasma-nm plasma-pa bluedevil powerdevil \
         polkit-kde-agent-1 xdg-desktop-portal xdg-desktop-portal-kde xdg-user-dirs \
-        maliit-keyboard qt6-virtualkeyboard-plugin qtwayland5 layer-shell-qt \
+        qtwayland5 layer-shell-qt \
         fcitx5 fcitx5-chinese-addons kde-config-fcitx5 \
         fcitx5-frontend-qt5 fcitx5-frontend-qt6 fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 \
         qttranslations5-l10n qt6-translations-l10n \
@@ -221,6 +221,45 @@ if [ -n "$BAD_CAIHONG" ]; then
   exit 1
 fi
 
+# [3.2/10] 第一批桌面修复：去掉平台里与 KDE 原生行为冲突的东西。
+# 1) 短按电源键：caihong-powerkey.py 会在 0.02–1.5 s 的短按里把 ktz8866 背光写 0，
+#    与 KDE powerdevil 的 powerButtonAction=64 打架，导致按一下就黑屏。整条链路移除，
+#    交回 powerdevil。
+rm -f "$ROOTFS/usr/local/bin/caihong-powerkey.py" \
+      "$ROOTFS/etc/systemd/system/caihong-powerkey.service" \
+      "$ROOTFS/usr/lib/systemd/system/caihong-powerkey.service" \
+      "$ROOTFS/etc/caihong/powerkey.conf"
+chroot "$ROOTFS" systemctl mask caihong-powerkey.service 2>/dev/null || true
+chroot "$ROOTFS" systemctl disable caihong-powerkey.service 2>/dev/null || true
+
+# 2) 自动亮度：caihong-fix-kwin-brightness 硬写自动亮度曲线并 automaticBrightness=True，
+#    在 ktz8866 上会把背光拉满。删掉曲线注入，改成只关不开。
+if [ -f "$ROOTFS/usr/local/sbin/caihong-fix-kwin-brightness" ]; then
+    sed -i \
+        -e '/autoBrightnessCurve/d' \
+        -e 's/automaticBrightness"\] = True/automaticBrightness"] = False/' \
+        "$ROOTFS/usr/local/sbin/caihong-fix-kwin-brightness"
+    # 兜底：确认已经不含 True
+    if grep -q 'automaticBrightness"\] = True' "$ROOTFS/usr/local/sbin/caihong-fix-kwin-brightness"; then
+        echo "[FATAL] caihong-fix-kwin-brightness 自动亮度改写失败"
+        exit 1
+    fi
+fi
+
+# 3) 浏览器：只留 Falkon。epiphany 是后续单独装进来的（apt 列表里没有），
+#    这里显式 purge，并清掉 data 包。
+chroot "$ROOTFS" apt-get purge -y epiphany-browser epiphany-browser-data 2>/dev/null || true
+chroot "$ROOTFS" apt-get autoremove -y --no-install-recommends 2>/dev/null || true
+
+# 4) 屏幕键盘：本次移除 maliit 与 qt virtualkeyboard 插件（后续版本再按新方案加回）。
+#    caihong-im-auto 依赖 com.github.maliit.keyboard.desktop，一并移除，避免每次开机
+#    往 kwinrc 里写回 Maliit 桌面文件。
+rm -f "$ROOTFS/usr/local/bin/caihong-im-auto" \
+      "$ROOTFS/etc/systemd/user/caihong-im-auto.service" \
+      "$ROOTFS/etc/systemd/user/plasma-workspace-wayland.target.wants/caihong-im-auto.service" \
+      "$ROOTFS/etc/systemd/user/graphical-session.target.wants/caihong-im-auto.service"
+chroot "$ROOTFS" apt-get purge -y maliit-keyboard maliit-framework maliit-server-qt5 libmaliit-plugins2 qt6-virtualkeyboard-plugin libqt6virtualkeyboard6 qml6-module-qtquick-virtualkeyboard 2>/dev/null || true
+
 # Ensure dynamic linker finds /usr/local/lib/caihong-ssc and /usr/local/lib
 cat << 'EOF' > "$ROOTFS/etc/ld.so.conf.d/caihong.conf"
 /usr/local/lib
@@ -235,6 +274,14 @@ rm -f "$ROOTFS/etc/alsa/state-daemon.conf"
 # CRITICAL FIX 4: Remove Ubuntu's default-wifi-powersave-on.conf and configure systemd-resolved DNS
 rm -f "$ROOTFS/etc/NetworkManager/conf.d/default-wifi-powersave-on.conf"
 ln -sf ../run/systemd/resolve/stub-resolv.conf "$ROOTFS/etc/resolv.conf"
+
+# CRITICAL FIX 4b: 关掉 NetworkManager 连通性检测。默认端点 connectivity-check.ubuntu.com
+# 国内访问不畅，NM 会把正常网络判成 limited，KDE 托盘一直显示「网络连接受限」。
+cat << 'EOF' > "$ROOTFS/etc/NetworkManager/conf.d/99-connectivity-cn.conf"
+[connectivity]
+enabled=false
+EOF
+chmod 644 "$ROOTFS/etc/NetworkManager/conf.d/99-connectivity-cn.conf"
 
 # CRITICAL FIX 6: Install UDisks2 ignore rule for Android partitions WITHOUT ENV{SYSTEMD_READY}="0"
 cat << 'EOF' > "$ROOTFS/etc/udev/rules.d/80-caihong-android-udisks.rules"
@@ -313,7 +360,10 @@ cat << 'EOF' > "$ROOTFS/usr/local/sbin/caihong-wifi-regdom"
 #!/bin/sh
 set -u
 
-COUNTRY="${CAIHONG_WIFI_COUNTRY:-CN}"
+# wcn7850 固件对 CN regdom 执行得比 cfg80211 更严格，会把整个 5G 扫描请求驳回
+# （ath12k: received scan start failure event）。默认用 world（00）让 5G 主动扫描可用。
+# 5785 MHz（CH157）落在 5725–5850，中国法规允许。
+COUNTRY="${CAIHONG_WIFI_COUNTRY:-00}"
 
 phy_has_country() {
     iw reg get 2>/dev/null | awk -v c="$COUNTRY" '
@@ -419,7 +469,7 @@ cat << 'EOF' > "$ROOTFS/etc/hosts"
 ::1         localhost ip6-localhost ip6-loopback
 EOF
 
-# Configure SDDM: Autologin straight into KDE Plasma Wayland with HiDPI and QtVirtualKeyboard fallback
+# Configure SDDM: Autologin straight into KDE Plasma Wayland with HiDPI
 mkdir -p "$ROOTFS/etc/sddm.conf.d"
 cat << 'EOF' > "$ROOTFS/etc/sddm.conf.d/caihong-kde.conf"
 [Autologin]
@@ -441,14 +491,13 @@ EOF
 UBU_CONFIG="$ROOTFS/home/ubuntu/.config"
 mkdir -p "$UBU_CONFIG" "$ROOTFS/home/ubuntu/Desktop"
 
-# 1) kwinrc: Enable Maliit Touch On-Screen Keyboard on Wayland, disable tearing, + 200% Xwayland scaling
+# 1) kwinrc: Virtual keyboard off (Maliit removed in this batch), disable tearing, + 200% Xwayland scaling
 cat << 'EOF' > "$UBU_CONFIG/kwinrc"
 [Compositing]
 AllowTearing=false
 
 [Wayland]
-InputMethod[$e]=/usr/share/applications/com.github.maliit.keyboard.desktop
-VirtualKeyboardEnabled=true
+VirtualKeyboardEnabled=false
 
 [Xwayland]
 Scale=2
@@ -521,190 +570,6 @@ for flags_file in chrome-flags.conf code-flags.conf electron-flags.conf antigrav
 --wayland-text-input-version=3
 EOF
 done
-
-# 1c) caihong-im-auto: Switch KWin InputMethod dynamically between Maliit OSK and Fcitx5 on real QWERTY hotplug
-cat << 'EOF' > "$ROOTFS/usr/local/bin/caihong-im-auto"
-#!/usr/bin/env python3
-"""Switch KWin Wayland InputMethod dynamically between Maliit OSK and Fcitx5."""
-
-from pathlib import Path
-import subprocess
-import sys
-import time
-
-import gi
-gi.require_version("Gio", "2.0")
-from gi.repository import Gio, GLib
-
-MALIIT_DESKTOP = "/usr/share/applications/com.github.maliit.keyboard.desktop"
-FCITX5_DESKTOP = "/usr/share/applications/fcitx5-wayland-launcher.desktop"
-KWINRC = Path.home() / ".config/kwinrc"
-QWERTY_MASK = 0x03FF0000  # KEY_Q(16)..KEY_P(25)
-
-
-def has_real_hardware_keyboard() -> bool:
-    for event_dir in sorted(Path("/sys/class/input").glob("event*")):
-        dev_node = f"/dev/input/{event_dir.name}"
-        try:
-            res = subprocess.run(
-                ["udevadm", "info", "-q", "property", dev_node],
-                capture_output=True, text=True, timeout=2, check=False,
-            )
-        except OSError:
-            continue
-        if "ID_INPUT_KEYBOARD=1" not in res.stdout.splitlines():
-            continue
-        key_caps = event_dir / "device/capabilities/key"
-        try:
-            words = key_caps.read_text(encoding="utf-8").strip().split()
-            if words and (int(words[-1], 16) & QWERTY_MASK) == QWERTY_MASK:
-                return True
-        except (OSError, ValueError):
-            continue
-    return False
-
-
-def current_kwin_im() -> str:
-    if not KWINRC.exists():
-        return ""
-    in_wl = False
-    for line in KWINRC.read_text(encoding="utf-8", errors="replace").splitlines():
-        s = line.strip()
-        if s.startswith("["):
-            in_wl = (s == "[Wayland]")
-        elif in_wl and s.startswith("InputMethod"):
-            return s.split("=", 1)[1].strip()
-    return ""
-
-
-def set_kwin_im(desktop: str, bus: Gio.DBusConnection) -> None:
-    if KWINRC.exists():
-        lines = KWINRC.read_text(encoding="utf-8", errors="replace").splitlines()
-    else:
-        KWINRC.parent.mkdir(parents=True, exist_ok=True)
-        lines = []
-
-    # KWin 6 读的是转义变体 InputMethod[$e]；只写不带 [$e] 的 InputMethod 是无效的。
-    # 另外 VirtualKeyboardEnabled 必须为 true，否则 KWin 拿到 InputMethod 也不会弹窗——
-    # 旧实现只在"整段 [Wayland] 都不存在"时才补这一行，正常路径一直缺。
-    out = []
-    in_wl = False
-    wrote = False
-    for line in lines:
-        s = line.strip()
-        if s == "[Wayland]":
-            in_wl = True
-            out.append(line)
-            continue
-        if in_wl and s.startswith("["):
-            in_wl = False
-        if in_wl and s.startswith("InputMethod"):
-            if not wrote:
-                out.append(f"InputMethod[$e]={desktop}")
-                out.append("VirtualKeyboardEnabled=true")
-                wrote = True
-            continue
-        if in_wl and s.startswith("VirtualKeyboardEnabled"):
-            # 统一在写完 InputMethod 后补 true，原有的 false/重复行全部丢掉
-            continue
-        out.append(line)
-
-    if not wrote:
-        out.extend(["", "[Wayland]", f"InputMethod[$e]={desktop}", "VirtualKeyboardEnabled=true"])
-
-    tmp = KWINRC.with_suffix(".tmp")
-    tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
-    tmp.replace(KWINRC)
-
-    bus.emit_signal(
-        None, "/kwinrc", "org.kde.kconfig.notify", "ConfigChanged",
-        GLib.Variant("(a{saay})", ({"Wayland": [list(b"InputMethod"), list(b"VirtualKeyboardEnabled")]},)),
-    )
-    bus.flush_sync(None)
-
-
-def wait_for_kwin(bus: Gio.DBusConnection) -> None:
-    for _ in range(30):
-        try:
-            res = bus.call_sync(
-                "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                "org.freedesktop.DBus", "NameHasOwner",
-                GLib.Variant("(s)", ("org.kde.KWin",)),
-                GLib.VariantType("(b)"), Gio.DBusCallFlags.NONE, 1000, None,
-            ).unpack()
-            if res[0]:
-                return
-        except GLib.Error:
-            pass
-        time.sleep(0.5)
-
-
-def sync_once(bus: Gio.DBusConnection, force: bool = False) -> None:
-    target = FCITX5_DESKTOP if has_real_hardware_keyboard() else MALIIT_DESKTOP
-    if force or current_kwin_im() != target:
-        set_kwin_im(target, bus)
-        # 不再强杀 fcitx5：切到 maliit 只是换 KWin 的 IM，fcitx5 留着无害，
-        # 杀掉反而让中文输入一起消失，是之前"屏幕键盘和中文输入一起坏"的一部分。
-        print(f"Switched KWin InputMethod -> {target}", flush=True)
-
-
-def main() -> int:
-    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    wait_for_kwin(bus)
-    sync_once(bus, force=True)
-
-    if "--once" in sys.argv:
-        return 0
-
-    proc = subprocess.Popen(
-        ["udevadm", "monitor", "--udev", "--subsystem-match=input"],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-    )
-    # 蓝牙键盘休眠/重连会连续吐一串 udev add/remove，旧实现每 0.25 s 就跟一次，
-    # 40 秒内来回切了 6 次。这里加一层去抖：同一目标要连续两次一致、且稳定 >=1 s 才动。
-    last_check = 0.0
-    pending = None
-    pending_at = 0.0
-    for line in proc.stdout:
-        if "UDEV" not in line:
-            continue
-        now = time.monotonic()
-        if now - last_check < 0.2:
-            continue
-        last_check = now
-        target = MALIIT_DESKTOP if has_real_hardware_keyboard() else FCITX5_DESKTOP
-        if target != pending:
-            pending, pending_at = target, now
-            continue
-        if now - pending_at < 1.0:
-            continue
-        sync_once(bus)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-EOF
-chmod 0755 "$ROOTFS/usr/local/bin/caihong-im-auto"
-
-cat << 'EOF' > "$ROOTFS/etc/systemd/user/caihong-im-auto.service"
-[Unit]
-Description=Auto switch KWin InputMethod between Maliit OSK and Fcitx5
-PartOf=graphical-session.target
-After=plasma-kwin_wayland.service
-
-[Service]
-Type=simple
-ExecStart=/usr/local/bin/caihong-im-auto
-Restart=on-failure
-RestartSec=2
-
-[Install]
-WantedBy=plasma-workspace-wayland.target
-EOF
-chmod 0644 "$ROOTFS/etc/systemd/user/caihong-im-auto.service"
-ln -sf ../caihong-im-auto.service "$ROOTFS/etc/systemd/user/plasma-workspace-wayland.target.wants/caihong-im-auto.service"
-ln -sf ../caihong-im-auto.service "$ROOTFS/etc/systemd/user/graphical-session.target.wants/caihong-im-auto.service"
 
 # 2) kcminputrc: Touchpad natural scrolling and tap-to-click for OnePlus Smart Keyboard
 cat << 'EOF' > "$UBU_CONFIG/kcminputrc"
@@ -1019,7 +884,57 @@ mkfs.ext4 -q -F -L linux -m 0 \
     -E lazy_itable_init=0,lazy_journal_init=0 \
     -d "$ROOTFS" "$RAW_IMG"
 
-e2fsck -fy "$RAW_IMG" || true
+# #34 构建断言：不再吞掉 e2fsck 的失败。先 -fy 修（mkfs -d 后通常干净，这一步兜底），
+# 再 -fn 只读复核；返回非 0 或输出里出现差异/wrong/needs_recovery 就构建失败。
+e2fsck -fy "$RAW_IMG"
+if ! e2fsck -fn "$RAW_IMG" > /tmp/caihong_e2fsck_check.log 2>&1; then
+    echo "[FATAL] e2fsck -fn 返回非 0"
+    cat /tmp/caihong_e2fsck_check.log
+    exit 1
+fi
+if grep -qE 'differences|wrong|needs_recovery' /tmp/caihong_e2fsck_check.log; then
+    echo "[FATAL] e2fsck 报告差异 / needs_recovery 残留"
+    cat /tmp/caihong_e2fsck_check.log
+    exit 1
+fi
+
+# #34 构建断言：块位图不得全 0 / 全 FF，且最后两组必须存在（bg 48/49 曾被 sparse 空洞跳过）。
+python3 - "$RAW_IMG" <<'PY'
+import struct
+import sys
+
+img = sys.argv[1]
+with open(img, "rb") as f:
+    f.seek(1024)
+    sb = f.read(1024)
+    bs = 1024 << struct.unpack_from("<I", sb, 24)[0]
+    blocks = struct.unpack_from("<I", sb, 4)[0]
+    bpg = struct.unpack_from("<I", sb, 32)[0]
+    first_db = struct.unpack_from("<I", sb, 20)[0]
+    incompat = struct.unpack_from("<I", sb, 96)[0]
+    dsz = 64 if incompat & 0x80 else 32
+    groups = (blocks + bpg - 1) // bpg
+    if groups < 3:
+        sys.exit(f"[FATAL] 组数异常: {groups}")
+    f.seek((first_db + 1) * bs)
+    gdt = f.read(dsz * groups)
+    if len(gdt) < dsz * groups:
+        sys.exit("[FATAL] 组描述符表读取不完整")
+    for g in (groups - 2, groups - 1):
+        e = gdt[g * dsz:(g + 1) * dsz]
+        bbm = struct.unpack_from("<I", e, 0)[0]
+        if dsz >= 64:
+            bbm |= struct.unpack_from("<I", e, 32)[0] << 32
+        f.seek(bbm * bs)
+        blk = f.read(bs)
+        nz = sum(1 for x in blk if x)
+        if nz == 0:
+            sys.exit(f"[FATAL] bg{g} 块位图全 0（bbm={bbm}），sparse 空洞可能未补")
+        if nz == bs:
+            sys.exit(f"[FATAL] bg{g} 块位图全 0xFF（bbm={bbm}），mkfs 未初始化")
+    print(f"[ok] groups={groups} bg{groups-2}/bg{groups-1} 块位图正常")
+PY
+
 img2simg "$RAW_IMG" "$SPARSE_IMG"
 python3 "$WORKSPACE/scripts/fix_sparse_zero_metadata.py" "$RAW_IMG" "$SPARSE_IMG"
 sync
