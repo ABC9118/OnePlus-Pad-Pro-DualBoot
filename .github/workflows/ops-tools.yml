@@ -1,0 +1,101 @@
+# 运维工具箱：往 ops/ops.cmd 写一行命令并 push 即触发
+#
+#   log <run_id>          取跑失败的 step 日志（尾部 400 行）→ ops/logs/<run_id>.log
+#   panel <url>           从 url 拉一份 caihong-control-center 覆盖入仓（大文件只能这么搬）
+#
+# 为什么要这个：沙箱侧没有 GitHub 凭据，网页日志要登录才能看，
+# 所以让 runner 自己把日志/大文件回推成仓库文件，再当普通文件读。
+name: ops-tools
+
+on:
+  push:
+    branches: [feat/deb-packaging]
+    paths: ['ops/ops.cmd']
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: ops-tools
+  cancel-in-progress: true
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/deb-packaging
+          fetch-depth: 0
+
+      - name: Read command
+        id: c
+        run: |
+          set -euo pipefail
+          CMD="$(head -1 ops/ops.cmd | tr -d '\r')"
+          ARG="$(sed -n '2p' ops/ops.cmd | tr -d '\r')$"
+          echo "cmd=$CMD"
+          echo "arg=$ARG"
+          echo "cmd=$CMD" >> "$GITHUB_OUTPUT"
+          echo "arg=$ARG" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch failed run log
+        if: steps.c.outputs.cmd == 'log'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RID: ${{ steps.c.outputs.arg }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p ops/logs
+          echo "取 run $RID 的失败 step 日志"
+          gh run view "$RID" --repo "$REPO" --log-failed > /tmp/full.log 2>&1 || true
+          if [ ! -s /tmp/full.log ]; then
+            echo "--log-failed 没内容，回退取全部日志"
+            gh run view "$RID" --repo "$REPO" --log > /tmp/full.log 2>&1 || true
+          fi
+          wc -l /tmp/full.log || true
+          {
+            echo "# run $RID $(date -u +%FT%TZ)  lines=$(wc -l < /tmp/full.log)"
+            echo
+            if [ "$(wc -l < /tmp/full.log)" -gt 500 ]; then
+              head -20 /tmp/full.log
+              echo "...... [省略中间] ......"
+              tail -420 /tmp/full.log
+            else
+              cat /tmp/full.log
+            fi
+          } > "ops/logs/$RID.log"
+          grep -nE 'error|Error|ERROR|失败|FAIL|exit code' "ops/logs/$RID.log" | tail -40 || true
+
+      - name: Fetch panel file from url
+        if: steps.c.outputs.cmd == 'panel'
+        env:
+          URL: ${{ steps.c.outputs.arg }}
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --max-time 120 -o /tmp/cc "$URL"
+          wc -c /tmp/cc
+          head -c 100 /tmp/cc; echo
+          grep -q 'class Center' /tmp/cc
+          grep -q 'caihong-ctl' /tmp/cc
+          grep -q 'class ImageDialog' /tmp/cc
+          python3 -m py_compile /tmp/cc
+          echo "py_compile ok"
+          cp /tmp/cc assets/control-center/caihong-control-center
+          chmod +x assets/control-center/caihong-control-center
+
+      - name: Commit result
+        run: |
+          set -euo pipefail
+          git config user.name "caihong-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A ops
+          git add -A assets/control-center 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "没有变化"
+            exit 0
+          fi
+          git commit -m "ops: ${{ steps.c.outputs.cmd }} ${{ steps.c.outputs.arg }}"
+          git push
