@@ -1,7 +1,12 @@
 # caihong GNOME 产线（独立于 KDE 线，不改 scripts/p26/build_rootfs.sh、不改 legacy/）
 #
-# stage=g2：真解 squashfs → 叠中文层 → 清理 live 残留 → 建账户 → 断言 → 出 ext4（只验），
+# stage=g2：解 squashfs → 叠中文层 → 清理 live 残留 → 建账户 → 断言 → 出 ext4（只验），
 # stage=g3：在 g2 基础上装 caihong-desktop-gnome → sparse 硬化 → 分卷 → 发布 Release。
+#
+# 解压路径：以内核 squashfs 挂载 + rsync 为主。不用 unsquashfs 并行解压：
+# squashfs-tools 4.6.1 的 -processors N 在 xz 层上会死锁在不可中断 I/O，
+# timeout 发的 SIGTERM 也杀不死（run #11 卡 35 分钟、#12 同样），只能 SIGKILL。
+# 内核 squashfs 驱动不存在这种用户态竞争，故改为 mount -t squashfs + rsync -aHAX。
 #
 # 依据 G1 实测（ops/g1-report.md）：26.04.1 桌面 arm64 ISO 没有 casper/filesystem.squashfs，
 # 而是 install-sources.yaml + 多层 squashfs；其中 casper/minimal.squashfs 单层就含
@@ -11,7 +16,6 @@
 # caihong-linux-rootfs/rootfs/archlinuxarm（本分支已无），且第 37/57/61 行是无保护 cp。
 # 这里改用 deb 线（scripts/build_rootfs.sh L918-987）已经出过可刷镜像的同一套顺序：
 # mkfs.ext4 -d 直填 → e2fsck -fn → img2simg → fix_sparse_zero_metadata.py → 幂等自证。
-# 硬化仍只有那一个 Python 实现，不新增第二份。
 name: build-gnome-image
 
 on:
@@ -113,7 +117,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             squashfs-tools rsync e2fsprogs util-linux zstd \
             android-sdk-libsparse-utils dpkg-dev
-          for t in unsquashfs rsync mkfs.ext4 e2fsck img2simg simg2img zstd split dpkg-scanpackages timeout; do
+          for t in unsquashfs rsync mkfs.ext4 e2fsck img2simg simg2img zstd split dpkg-scanpackages timeout mount; do
             command -v "$t" >/dev/null || { echo "::error::缺工具 $t"; exit 1; }
           done
           {
@@ -183,41 +187,50 @@ jobs:
           set -uo pipefail
           ROOTFS="$RUNNER_TEMP/rootfs"
           LAYER="$RUNNER_TEMP/layer"
-          LOG1="$RUNNER_TEMP/unsq1.log"
           M=/mnt/iso/casper
-          rm -rf "$ROOTFS" "$LAYER"
-          # unsquashfs -d 只会建最后一级目录，父目录 $LAYER 必须先存在，
-          # 否则报 dir_scan: failed to make directory .../layer/zh, No such file or directory
+          sudo umount -lf "$RUNNER_TEMP"/mnt-* 2>/dev/null || true
+          sudo rm -rf "$ROOTFS" "$LAYER" "$RUNNER_TEMP"/mnt-*
           mkdir -p "$LAYER"
 
-          FLAGS=""
-          if unsquashfs -help 2>&1 | grep -q -- '-no-progress'; then FLAGS="-no-progress"; fi
-          echo "unsquashfs flags: [$FLAGS]"
-
-          # unsquashfs 4.6.1 的并行解压（-processors N）在 xz 压缩的 squashfs 上会偶发死锁：
-          # run #11 卡在“解底包”35 分钟零推进（步骤时间戳停在 13:28:56 不再前进）。
-          # 策略：先并行解，带 15 分钟硬超时；超时/失败就清空目标目录、退回单线程重解。
-          # 单线程慢但不会死锁，且总耗时仍在 step 预算内。
-          run_unsq() {
-            src="$1"; dst="$2"; log="$3"; label="$4"
-            mkdir -p "$(dirname "$dst")"
+          # 主路径：内核 squashfs 驱动挂载 + rsync 复制。
+          # 为什么不用 unsquashfs：4.6.1 的并行解压（-processors N）在 xz 层上会死锁在
+          # 不可中断的 I/O 等待，进程处于 D 状态，SIGTERM 无效，timeout 只能干等。
+          # run #11 卡 35 分钟、run #12 同样，两次都是这一个地方。
+          # 内核的 squashfs 驱动不存在这种用户态竞争，rsync 也只是一个普通顺序复制。
+          unpack_one() {
+            src="$1"; dst="$2"; label="$3"
+            mnt="$RUNNER_TEMP/mnt-$label"
+            mlog="$RUNNER_TEMP/mount-$label.log"
+            rlog="$RUNNER_TEMP/rsync-$label.log"
+            sudo mkdir -p "$mnt"
+            [ -d "$dst" ] || mkdir -p "$dst"
             t0=$(date +%s)
-            if sudo timeout 900 unsquashfs $FLAGS -processors "$(nproc)" -d "$dst" "$src" > "$log" 2>&1; then
-              echo "[$label] 并行解压完成，用时 $(( $(date +%s) - t0 ))s"
-              tail -3 "$log"
-              return 0
+
+            if sudo mount -t squashfs -o loop,ro,noatime "$src" "$mnt" 2>"$mlog"; then
+              echo "[$label] 内核挂载成功，开始 rsync（$src）"
+              if sudo rsync -aHAX --numeric-ids "$mnt/" "$dst/" > "$rlog" 2>&1; then
+                sudo umount -lf "$mnt" 2>/dev/null || true
+                echo "[$label] rsync 完成，用时 $(( $(date +%s) - t0 ))s"
+                { echo; echo "## 解压（$label）"; echo '```'; echo "方式: mount+rsync"; echo "用时: $(( $(date +%s) - t0 ))s"; echo "体积: $(sudo du -sh "$dst" | cut -f1)"; echo '```'; } >> "$REPORT"
+                return 0
+              fi
+              echo "[$label] rsync 失败，见日志"
+              sudo umount -lf "$mnt" 2>/dev/null || true
+              { echo; echo "## rsync 失败（$label）"; echo '```'; tail -25 "$rlog"; echo '```'; } >> "$REPORT"
+              return 1
             fi
-            echo "[$label] 并行解压失败或超时（$(( $(date +%s) - t0 ))s），清空后单线程重试"
-            { echo; echo "## 并行解压失败或超时（$label）"; echo '```'; tail -12 "$log"; echo '```'; } >> "$REPORT"
-            sudo rm -rf "$dst"
-            mkdir -p "$(dirname "$dst")"
+
+            echo "[$label] 挂载失败，回退 unsquashfs 单线程"
+            { echo; echo "## 挂载失败（$label），回退 unsquashfs"; echo '```'; tail -10 "$mlog"; echo '```'; } >> "$REPORT"
+            sudo rm -rf "$dst"; mkdir -p "$dst"
             t1=$(date +%s)
-            if sudo timeout 2400 unsquashfs $FLAGS -processors 1 -d "$dst" "$src" > "$log.retry" 2>&1; then
-              echo "[$label] 单线程解压完成，用时 $(( $(date +%s) - t1 ))s"
+            # 回退路径用 -s KILL：D 状态进程只吃 SIGKILL
+            if sudo timeout -s KILL 2400 unsquashfs -no-progress -processors 1 -d "$dst" "$src" > "$RUNNER_TEMP/unsq-$label.log" 2>&1; then
+              echo "[$label] unsquashfs 单线程完成，用时 $(( $(date +%s) - t1 ))s"
               return 0
             fi
-            echo "[$label] 单线程也失败"
-            { echo; echo "## 单线程解压也失败（$label）"; echo '```'; tail -30 "$log.retry"; echo '```'; } >> "$REPORT"
+            echo "[$label] unsquashfs 也失败"
+            { echo; echo "## unsquashfs 失败（$label）"; echo '```'; tail -25 "$RUNNER_TEMP/unsq-$label.log"; echo '```'; } >> "$REPORT"
             return 1
           }
 
@@ -230,11 +243,10 @@ jobs:
             echo '```'
           } >> "$REPORT"
 
-          unsquashfs -s "$M/minimal.squashfs" > "$RUNNER_TEMP/sb.log" 2>&1 || true
-          { echo; echo '## squashfs superblock'; echo '```'; head -14 "$RUNNER_TEMP/sb.log"; echo '```'; } >> "$REPORT"
+          { echo; echo '## squashfs 层信息'; echo '```'; ls -lh "$M"/*.squashfs | head -8; echo '```'; } >> "$REPORT"
 
-          if ! run_unsq "$M/minimal.squashfs" "$ROOTFS" "$LOG1" "minimal"; then
-            echo '::error::unsquashfs minimal.squashfs 失败'
+          if ! unpack_one "$M/minimal.squashfs" "$ROOTFS" "minimal"; then
+            echo '::error::minimal.squashfs 解压失败'
             exit 1
           fi
           echo "::group::底包已解"
@@ -242,7 +254,7 @@ jobs:
           echo "::endgroup::"
 
           if [ -f "$M/minimal.zh.squashfs" ]; then
-            if run_unsq "$M/minimal.zh.squashfs" "$LAYER/zh" "$RUNNER_TEMP/unsq2.log" "zh"; then
+            if unpack_one "$M/minimal.zh.squashfs" "$LAYER/zh" "zh"; then
               sudo rsync -aHAX --numeric-ids "$LAYER/zh/" "$ROOTFS/"
               echo "中文层已叠"
             else
@@ -253,7 +265,7 @@ jobs:
           fi
 
           if [ "$STACK_STANDARD" = "true" ] && [ -f "$M/minimal.standard.squashfs" ]; then
-            if run_unsq "$M/minimal.standard.squashfs" "$LAYER/std" "$RUNNER_TEMP/unsq3.log" "standard"; then
+            if unpack_one "$M/minimal.standard.squashfs" "$LAYER/std" "std"; then
               sudo rsync -aHAX --numeric-ids "$LAYER/std/" "$ROOTFS/"
               echo "standard 层已叠"
             else
@@ -271,11 +283,12 @@ jobs:
             echo '```'
           } >> "$REPORT"
 
-      - name: 立刻卸载并删除 ISO 与 squashfs
+      - name: 立刻卸载并删除 ISO 与临时层
         run: |
           set -uo pipefail
           sudo umount -lf /mnt/iso || true
-          rm -rf "$RUNNER_TEMP/iso" "$RUNNER_TEMP/layer" || true
+          sudo umount -lf "$RUNNER_TEMP"/mnt-* 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/iso" "$RUNNER_TEMP/layer" "$RUNNER_TEMP"/mnt-* || true
           df -h / | sed -n '1,2p'
 
       - name: 清理 live 残留 + 建账户
@@ -398,7 +411,7 @@ jobs:
 
           # ---- 2) 建本地源 + 生成 Packages 索引 ----
           # 目录式 file: 源必须有 Packages/Packages.gz，否则 apt 报
-          # E: Unable to locate package（上一轮就是这么挂的）。
+          # E: Unable to locate package（早期就是这么挂的）。
           sudo mkdir -p "$R/opt/caihong"
           sudo cp "$D"/*.deb "$R/opt/caihong/"
           echo 'deb [trusted=yes] file:///opt/caihong ./' | sudo tee "$R/etc/apt/sources.list.d/caihong.list" >/dev/null
@@ -471,7 +484,7 @@ jobs:
           sudo umount -lf "$R/proc" 2>/dev/null || true
           sudo umount -lf "$R/dev/pts" 2>/dev/null || true
 
-          # 恢复 resolv.conf 软链（与 G2 清理保持一致）
+          # 恢复 resolv.conf 软链（与清理阶段保持一致）
           sudo rm -f "$R/etc/resolv.conf"
           sudo ln -sfn ../run/systemd/resolve/stub-resolv.conf "$R/etc/resolv.conf"
 
