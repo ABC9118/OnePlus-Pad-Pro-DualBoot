@@ -1,4 +1,4 @@
-# GNOME g3 报告 2026-12-04T14:53:32Z
+# GNOME g3 报告 2026-12-04T15:20:28Z
 
 ## 环境
 ```
@@ -18,6 +18,7 @@ locale  : casper/minimal.zh.squashfs
 standard: false
 deb_tag : apt-0.20261204.8
 publish : true
+part    : 1900M
 ```
 
 ## 工具
@@ -27,6 +28,7 @@ copyright (C) 2023 Phillip Lougher <phillip@squashfs.org.uk>
 rsync  version 3.2.8  protocol version 31
 Usage: img2simg [-s] <raw_image_file> <sparse_image_file> [<block_size>]
 *** Zstandard CLI (64-bit) v1.6.0, by Yann Collet ***
+gh version 2.106.0 (2026-11-25)
 ```
 
 ## ISO
@@ -54,7 +56,7 @@ casper squashfs 层数: 21
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   43G  102G  30% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 699778 18829950    4% /
+/dev/root      19529728 699786 18829942    4% /
 ```
 
 ## squashfs 层
@@ -69,14 +71,14 @@ Filesystem       Inodes  IUsed    IFree IUse% Mounted on
 
 ## 底包
 ```
-用时 127s
+用时 128s
 体积 8.4G
 文件数 179966
 ```
 
 ## 叠层 zh
 ```
-用时 4s
+用时 2s
 体积 8.5G
 cp 提示行数 63
 cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-gnome-fr-base' with non-directory
@@ -96,7 +98,7 @@ rootfs: 8.5G
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   51G   94G  36% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 880408 18649320    5% /
+/dev/root      19529728 880416 18649312    5% /
 ```
 
 ## 清理日志
@@ -198,7 +200,6 @@ caihong-keyring          install ok installed|0.20261204.8
 caihong-libcamera        install ok installed|0.20261204.8
 caihong-vaapi            install ok installed|0.20261204.8
 caihong-fastrpc          install ok installed|0.20261204.8
-caihong-ctl              MISSING
 rootfs: 9.0G
 ```
 
@@ -281,31 +282,36 @@ apt-get install 完成
 gnome-shell: -rwxr-xr-x 1 root root 68360 Jul 30 08:18 /home/runner/work/_temp/rootfs/usr/bin/gnome-shell
 gdm3:        -rwxr-xr-x 1 root root 396056 Jun 22 16:05 /home/runner/work/_temp/rootfs/usr/sbin/gdm3
 ubuntu 条目: ubuntu:x:1000:1000::/home/ubuntu:/bin/bash
-shadow 条目: ubuntu:$y$j9T$Zb5CxOJelbaflpSVtoiw3/$oNVEz1yFldJlIEdnMb47n8/8EgIhcsKsgBDbNVSDM8A
+shadow 条目: ubuntu:$y$j9T$/oJtrlGpf0KmdkwFRBmDT/$gI/YAdRNYUvND1K2lC0SkQXXW.Tc.gHEAF41aWP2bb4
 dpkg 包数:   1536
 rootfs 体积: 9.0G
 ```
 
 ## sparse 产物
 ```
-USED  bytes : 9588690944
+USED  bytes : 9588674560
 raw   bytes : 12079595520
 raw   human : 12G
 label       : linux
 sparse      : 9.1G
-sha256(raw) : cff5b053e7bbce2866988fbfcb70c0b7a6a880060b9638cb645a49353486e734
+sha256(raw) : ef96730ab8c8eba91d2e85ba6e281099634656adfdc6ce5f1b2712fb9c583256
 harden 1    : Sparse metadata hardening complete: 72914 metadata blocks tracked, split 21 non-RAW chunks (60302 metadata blocks -> CHUNK_RAW), chunks 476 -> 478, size=9233.2 MiB
 harden 2    : Sparse metadata hardening complete: 72914 metadata blocks tracked, split 0 non-RAW chunks (0 metadata blocks -> CHUNK_RAW), chunks 478 -> 478, size=9233.2 MiB
 ```
 
 ## 分卷
 ```
--rw-r--r-- 1 runner runner  372 Dec  4 15:14 SHA256SUMS.gnome
--rw-r--r-- 1 runner runner 2.0G Dec  4 15:14 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
--rw-r--r-- 1 runner runner 2.0G Dec  4 15:14 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
--rw-r--r-- 1 runner runner 203M Dec  4 15:14 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+-rw-r--r-- 1 runner runner  372 Dec  4 15:41 SHA256SUMS.gnome
+-rw-r--r-- 1 runner runner 1.9G Dec  4 15:40 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+-rw-r--r-- 1 runner runner 1.9G Dec  4 15:40 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+-rw-r--r-- 1 runner runner 499M Dec  4 15:41 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
 ---
-6f79bc9c0b90795ba7d3a59b9dc63afebf2fdd6d3e2ce63a125774011844e22b  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
-dab1e0556690dd0b06c48e0b4b6923223f4a67a91f06bbd45161182a54a17425  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
-07340f4742b21308fc24608f16d0f4fa0d774974521fa043e25468377b94e9c3  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+095699ecc4ff36c98361efc4561bae66984099580b2edda58a8f67a50c935169  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+e3ff4181c270fd4db96da5c6e575499a2a569d06d5c923778d5210c8e6319fd3  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+e90114dda1b8c1b47ad7c3e0b1f9c63a7e4aa557cf6fbbcfd743de8987a59760  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+```
+
+## Release
+```
+tag: v0.20261204-2604-gnome-154103
 ```
