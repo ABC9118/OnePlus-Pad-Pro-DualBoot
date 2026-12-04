@@ -262,7 +262,13 @@ done
 #     （verify 会断言它存在，删了要多改一处，先不折腾）。
 if [ ! -x "$ROOTFS/usr/bin/falkon" ]; then
     mount -t proc proc "$ROOTFS/proc" 2>/dev/null || true
-    mount --bind /dev "$ROOTFS/dev" 2>/dev/null || true
+    # 不再 bind 宿主 /dev：chroot 里的 deb postinst 会把宿主 /dev/null 改成不可写，
+    # 之后 workflow 里所有 >/dev/null 都 Permission denied（#41 发布步骤死在这）。
+    # 沿用 build_rootfs.sh 造好的最小设备集，缺了才补。
+    [ -c "$ROOTFS/dev/null" ]    || mknod -m 666 "$ROOTFS/dev/null" c 1 3 || true
+    [ -c "$ROOTFS/dev/urandom" ] || mknod -m 666 "$ROOTFS/dev/urandom" c 1 9 || true
+    [ -d "$ROOTFS/dev/pts" ]     || install -d -m 0755 "$ROOTFS/dev/pts"
+    mount --bind /dev/pts "$ROOTFS/dev/pts" 2>/dev/null || true
     mount --bind /sys "$ROOTFS/sys" 2>/dev/null || true
     # chroot 里的 /etc/resolv.conf 是指向 /run/systemd/resolve/stub-resolv.conf 的
     # 符号链接，而镜像里那个文件不存在（/run 是空的）。cp -f 会顺着链接写进不存在的
@@ -489,6 +495,13 @@ mount -o loop "$RAW_IMG" "$PACK_MNT"
 rsync -aHAX --numeric-ids "$ROOTFS/" "$PACK_MNT/"
 sync -f "$PACK_MNT"
 umount "$PACK_MNT"
+
+# heal host /dev/null（chroot 里跑的 postinst 会把它改坏，
+# 否则后续 Publish release 步骤里 gh 连 git 都起不来）
+if [ ! -c /dev/null ] || [ ! -w /dev/null ]; then
+    rm -f /dev/null
+    mknod -m 666 /dev/null c 1 3
+fi
 rmdir "$PACK_MNT" 2>/dev/null || true
 
 # 上游只跑一遍 e2fsck -fy；这里多一条「修不动就中止」（rc>1 才是真故障，rc=1 是已修好）。

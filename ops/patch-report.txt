@@ -1,0 +1,11 @@
+--- env ---
+7a6e601
+--- patch pack_and_verify.sh ---
+changed: True
+--- verify ---
+bash -n pack ok
+bind_dev=0 heal=1
+--- diffstat ---
+ scripts/p26/pack_and_verify.sh | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+--- result fail=0 ---
