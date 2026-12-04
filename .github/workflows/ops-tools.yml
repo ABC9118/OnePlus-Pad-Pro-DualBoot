@@ -1,6 +1,6 @@
 # 运维工具箱：往 ops/ops.cmd 写多行（第 1 行 = 命令，第 2 行 = 参数）并 push 即触发
 #
-#   log      <run_id>        本仓 run 失败 step 日志→ ops/logs/<run_id>.log
+#   log      <run_id>        本仓 run 失败 step 日志 + step 结论 → ops/logs/<run_id>.log
 #   logx     <repo> <run_id> 同上，但取任意仓库
 #   panel    <url>           从 url 拉 caihong-control-center 覆盖入仓
 #   patch                    跑 ops/patch.sh（打补丁 + 语法校验 + 报告入仓）
@@ -48,7 +48,7 @@ jobs:
           CMD: ${{ steps.c.outputs.cmd }}
           SELF: ${{ github.repository }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p ops/logs
           if [ "$CMD" = logx ]; then
             REPO="$(echo "$ARG" | awk '{print $1}')"
@@ -58,24 +58,23 @@ jobs:
             RID="$(echo "$ARG" | tr -d '[:space:]')"
           fi
           echo "repo=$REPO run=$RID"
-          gh run view "$RID" --repo "$REPO" --log-failed > /tmp/full.log 2>&1 || true
-          if [ ! -s /tmp/full.log ]; then
-            echo "--log-failed 没内容，回退取全部日志"
-            gh run view "$RID" --repo "$REPO" --log > /tmp/full.log 2>&1 || true
-          fi
-          wc -l /tmp/full.log || true
+          OUT="ops/logs/$RID.log"
           {
-            echo "# $REPO run $RID $(date -u +%FT%TZ) lines=$(wc -l < /tmp/full.log)"
+            echo "# $REPO run $RID $(date -u +%FT%TZ)"
             echo
-            if [ "$(wc -l < /tmp/full.log)" -gt 500 ]; then
-              head -20 /tmp/full.log
-              echo "...... [省略中间] ......"
-              tail -420 /tmp/full.log
-            else
-              cat /tmp/full.log
-            fi
-          } > "ops/logs/$RID.log"
-          grep -nE 'error|Error|ERROR|失败|FAIL|exit code' "ops/logs/$RID.log" | tail -40 || true
+            echo '## run 概况'
+            gh api "/repos/$REPO/actions/runs/$RID" \
+              | jq -r '"name=\(.name) status=\(.status) conclusion=\(.conclusion) event=\(.event) head=\(.head_sha[0:8])"' 2>&1 || true
+            echo
+            echo '## 每个 step 的结论（失败定位用这个）'
+            gh api "/repos/$REPO/actions/runs/$RID/jobs" \
+              | jq -r '.jobs[] | "JOB \(.name) -> \(.conclusion)", (.steps[] | "  \(.number). \(.name) => \(.conclusion)")' 2>&1 || true
+            echo
+            echo '## 失败 step 日志'
+            gh run view "$RID" --repo "$REPO" --log-failed 2>&1 | tail -300 || true
+          } > "$OUT" 2>&1
+          wc -l "$OUT"
+          tail -40 "$OUT"
 
       - name: Fetch panel file from url
         if: steps.c.outputs.cmd == 'panel'
