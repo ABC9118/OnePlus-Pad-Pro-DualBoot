@@ -714,6 +714,10 @@ cat << 'EOF' > "$ROOTFS/etc/fstab"
 PARTLABEL=linux   /               ext4    defaults,noatime,errors=remount-ro 0      1
 EOF
 
+# /bootstore：linux 分区里的普通目录，存 Android boot_a / dtbo_a 备份，供切槽时刷回。
+# 独立 GPT 分区方案已否决（会让 ABL 黑屏），这里只建目录，不进 fstab、不占独立分区。
+install -d -m 0755 -o root -g root "$ROOTFS/bootstore"
+
 # Pre-authorize PC's ADB public key (if present) so 'adb shell' works immediately over USB without prompt
 mkdir -p "$ROOTFS/data/misc/adb" "$ROOTFS/root/.android" "$ROOTFS/home/ubuntu/.android"
 if [ -n "$ADB_PUBKEY" ] && [ -f "$ADB_PUBKEY" ]; then
