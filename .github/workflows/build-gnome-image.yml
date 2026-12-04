@@ -4,8 +4,8 @@
 # stage=g3：在 g2 基础上装 caihong 整套 deb → sparse 硬化 → 分卷 → 发布 Release。
 #
 # 解压路径（实测定论）：
-#   底包 minimal.squashfs → 内核 mount -t squashfs + rsync -rlptgoX（实测 117–126s / 8.4G / 179966 文件）
-#   中文层 minimal.zh      → unsquashfs 解到空目录 + cp -a 合并（实测 2s / +0.1G / 63 行无害提示）
+#   底包 minimal.squashfs → 内核 mount -t squashfs + rsync -rlptgoX（典型 117–126s / 8.4G / 179966 文件）
+#   中文层 minimal.zh      → unsquashfs 解到空目录 + cp -a 合并（典型 2s / +0.1G / 63 行无害提示）
 #
 # 历史失败与根因（不要重蹈）：
 # - unsquashfs -processors N 并行解底包：4.6.1 在 xz 层上死锁于不可中断 I/O，SIGTERM 无效。
@@ -13,6 +13,8 @@
 # - unsquashfs -f 直接覆盖到 rootfs：-f 只覆盖文件不覆盖目录，遇已存在目录直接 FATAL。
 # - 只装 caihong-desktop-gnome：它不依赖 caihong-boot / tools-qt / keyring / libcamera / vaapi /
 #   fastrpc，镜像里会缺「切换安卓」能力。必须先按 Packages 索引过滤出真实存在的包再整装。
+# - split -b 2G：GitHub Release 单资产硬上限是 2147483647 字节，2G = 2147483648 正好超 1 字节，
+#   上传报 HTTP 422 "size must be less than 2147483648"。必须用 1900M 并在上传前断言。
 name: build-gnome-image
 
 on:
@@ -55,6 +57,8 @@ env:
   DEFAULT_ISO: ubuntu-26.04.1-desktop-arm64.iso
   OUT_DIR: deploy/gnome
   DEB_REPO: ABC9118/caihong-debs
+  # GitHub Release 单资产硬上限：2147483647 字节（2 GiB - 1）。
+  PART_SIZE: 1900M
 
 jobs:
   build:
@@ -97,6 +101,7 @@ jobs:
             echo "standard: ${STACK_STANDARD}"
             echo "deb_tag : ${DEB_TAG}"
             echo "publish : ${{ inputs.publish }}"
+            echo "part    : ${PART_SIZE}"
             echo '```'
           } > "$REPORT"
 
@@ -114,7 +119,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             squashfs-tools rsync e2fsprogs util-linux zstd \
             android-sdk-libsparse-utils dpkg-dev
-          for t in unsquashfs rsync mkfs.ext4 e2fsck img2simg simg2img zstd split dpkg-scanpackages timeout mount cp dpkg-query; do
+          for t in unsquashfs rsync mkfs.ext4 e2fsck img2simg simg2img zstd split dpkg-scanpackages timeout mount cp dpkg-query gh; do
             command -v "$t" >/dev/null || { echo "::error::缺工具 $t"; exit 1; }
           done
           {
@@ -125,6 +130,7 @@ jobs:
             rsync --version 2>&1 | head -1
             (img2simg 2>&1 | head -1) || true
             zstd --version 2>&1 | head -1
+            gh --version 2>&1 | head -1
             echo '```'
           } >> "$REPORT"
 
@@ -223,9 +229,6 @@ jobs:
           { echo; echo '## 底包'; echo '```'; echo "用时 ${BASE_SEC}s"; echo "体积 $(sudo du -sh "$ROOTFS" | cut -f1)"; echo "文件数 $(sudo find "$ROOTFS" | wc -l)"; echo '```'; } >> "$REPORT"
 
           # ---- 2) 中文层 / standard 层：解到空目录再 cp -a 合并 ----
-          # 不能直接 unsquashfs -f -d $ROOTFS（-f 不覆盖目录，直接 FATAL）。
-          # 不能 rsync -a（-D/-H 与目录互顶）。cp -a 的叠层语义正好：目录合并、文件覆盖、
-          # 类型冲突报一行就跳（实测只有 63 行提示，均为 doc 目录，无害）。
           overlay_one() {
             src="$1"; label="$2"
             tmp="$RUNNER_TEMP/ov-$label"
@@ -338,8 +341,6 @@ jobs:
           printf 'PARTLABEL=linux / ext4 defaults 0 1\n' | sudo tee "$R/etc/fstab" >/dev/null
           note "fstab 覆盖"
 
-          # 建账户：删 ubuntu 后必须重建，否则 GDM 无账户可登。
-          # /dev 用最小设备集 mknod，不 bind 宿主 /dev（硬纪律）。
           if ! grep -q '^ubuntu:' "$R/etc/passwd"; then
             for spec in "null:1:3" "zero:1:5" "random:1:8" "urandom:1:9" "tty:5:0"; do
               name="${spec%%:*}"; rest="${spec#*:}"
@@ -412,8 +413,6 @@ jobs:
           note "本地源索引 $(printf '%s\n' "$IDX" | grep -c '^Package:') 个包"
 
           # 整套 caihong 包：显式列名，不依赖 caihong-desktop-gnome 的 Depends。
-          # 它只依赖 platform/kernel/sensors/audio/im/gnome，不含 boot/tools-qt/keyring/
-          # libcamera/vaapi/fastrpc —— 只装它会让镜像缺「切换安卓」能力。
           # KDE 系（caihong-kde、caihong-desktop-kde）必须排除，与 GNOME 冲突。
           CAND="caihong-desktop-gnome caihong-boot caihong-tools-qt caihong-keyring caihong-libcamera caihong-vaapi caihong-fastrpc"
           PKGS=""
@@ -489,7 +488,6 @@ jobs:
           fi
           note "apt-get install 完成"
 
-          # 收尾全部容错：这一段以前曾把一个“装包成功”的 run 拖成 failure。
           set +e
           sudo chroot "$R" $CH apt-get clean >>"$LOG" 2>&1
           sudo rm -rf "$R/var/lib/apt/lists/"* 2>/dev/null
@@ -503,7 +501,7 @@ jobs:
             echo
             echo '## 装包结果'
             echo '```'
-            for p in caihong-platform caihong-gnome caihong-desktop-gnome caihong-boot caihong-tools-qt caihong-keyring caihong-libcamera caihong-vaapi caihong-fastrpc caihong-ctl; do
+            for p in caihong-platform caihong-gnome caihong-desktop-gnome caihong-boot caihong-tools-qt caihong-keyring caihong-libcamera caihong-vaapi caihong-fastrpc; do
               st=$(sudo chroot "$R" env -i PATH=/usr/bin:/bin dpkg-query -W -f='${Status}|${Version}' "$p" 2>/dev/null || echo MISSING)
               printf '%-24s %s\n' "$p" "$st"
             done
@@ -681,8 +679,26 @@ jobs:
           rm -f "$OUT_DIR"/"$NAME"* "$OUT_DIR"/SHA256SUMS.gnome "$OUT_DIR"/img.zst
 
           zstd -19 -T0 -f -o "$RUNNER_TEMP/img.zst" "$SPARSE" || { echo '::error::zstd 失败'; exit 1; }
-          split -b 2G -d -a 2 "$RUNNER_TEMP/img.zst" "$OUT_DIR/$NAME.zst.part-"
+          ls -lh "$RUNNER_TEMP/img.zst"
+
+          # GitHub Release 单资产硬上限 2147483647 字节。1900M 远低于它。
+          split -b "$PART_SIZE" -d -a 2 "$RUNNER_TEMP/img.zst" "$OUT_DIR/$NAME.zst.part-"
           ls -lh "$OUT_DIR"/
+
+          # 上传前先断言，避免传到一半才 422
+          LIMIT=2147483648
+          BAD=0
+          for f in "$OUT_DIR"/"$NAME"*.zst.part-*; do
+            SZ=$(stat -c%s "$f")
+            if [ "$SZ" -ge "$LIMIT" ]; then
+              echo "::error::$(basename "$f") = $SZ 字节，达到/超过 Release 上限 $LIMIT"
+              BAD=1
+            else
+              echo "OK $(basename "$f") = $SZ 字节"
+            fi
+          done
+          if [ "$BAD" != "0" ]; then exit 1; fi
+
           ( cd "$OUT_DIR" && sha256sum "$NAME"*.zst.part-* > SHA256SUMS.gnome )
 
           {
@@ -698,7 +714,7 @@ jobs:
       - name: 发布 Release（g3）
         if: inputs.stage == 'g3' && inputs.publish == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           STAMP=$(date -u +%Y%m%d-%H%M%S)
@@ -708,6 +724,7 @@ jobs:
           NOTES="$NOTES- 账户 ubuntu/ubuntu（uid 1000，sudo 组），root/root\n"
           NOTES="$NOTES- fstab: PARTLABEL=linux / ext4 defaults 0 1\n"
           NOTES="$NOTES- raw sha256: ${V:-见报告}\n"
+          NOTES="$NOTES- 分卷 $PART_SIZE，合并：cat *.zst.part-* | zstd -d | simg2img - linux.img\n"
           NOTES="$NOTES- 刷入后首次启动：sudo resize2fs /dev/sda15\n"
           NOTES="$NOTES- 刷同一 linux 分区，与 KDE 镜像不共存"
           gh release create "$TAG" \
