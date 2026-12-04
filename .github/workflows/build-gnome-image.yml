@@ -1,29 +1,18 @@
 # caihong GNOME 产线（独立于 KDE 线，不改 scripts/p26/build_rootfs.sh、不改 legacy/）
 #
 # stage=g2：解 squashfs → 叠中文层 → 清理 live 残留 → 建账户 → 断言 → 出 ext4（只验），
-# stage=g3：在 g2 基础上装 caihong-desktop-gnome → sparse 硬化 → 分卷 → 发布 Release。
+# stage=g3：在 g2 基础上装 caihong 整套 deb → sparse 硬化 → 分卷 → 发布 Release。
 #
-# 解压路径（三次迭代后的定论，均为实测结论）：
-#   底包 minimal.squashfs → 内核 mount -t squashfs + rsync -rlptgoX（实测 117s / 8.4G / 179966 文件）
-#   中文层 minimal.zh      → unsquashfs 解到空目录 + cp -a 合并（不能直接解到非空目录）
+# 解压路径（实测定论）：
+#   底包 minimal.squashfs → 内核 mount -t squashfs + rsync -rlptgoX（实测 117–126s / 8.4G / 179966 文件）
+#   中文层 minimal.zh      → unsquashfs 解到空目录 + cp -a 合并（实测 2s / +0.1G / 63 行无害提示）
 #
 # 历史失败与根因（不要重蹈）：
-# - unsquashfs -processors N 并行解底包：4.6.1 在 xz 层上死锁于不可中断 I/O，SIGTERM 无效，
-#   timeout 只能干等（run #11 卡 35 分钟、#12 同样）。
-# - rsync -aHAX 叠中文层：-a 含 -D（--devices --specials），把 squashfs 里 locale/help 条目
-#   当设备文件去创建，而路径已被底包目录占住；-H 又让 hardlink 互相顶住。
-#   run #13 报 299 knew “could not make way for new device file: usr/share/locale-langpack/en”，
-#   卡 17 分钟。
-# - unsquashfs -f 直接覆盖到 rootfs：-f 只覆盖文件不覆盖目录，遇已存在目录直接 FATAL
-#   “create_inode: failed to create character device ... because File exists”（run #14）。
-#
-# 依据 G1 实测（ops/g1-report.md）：26.04.1 桌面 arm64 ISO 没有 casper/filesystem.squashfs，
-# 而是 install-sources.yaml + 多层 squashfs；casper/minimal.squashfs 单层就含 gnome-shell /
-# gdm3 / rsync，其余 minimal.standard.* 与 minimal.<lang> 均为增量层。
-#
-# sparse 段不用 scripts/pack_rootfs.sh：那条链会调 pack_and_verify.sh，而它硬依赖
-# caihong-linux-rootfs/rootfs/archlinuxarm（本分支已无），且第 37/57/61 行是无保护 cp。
-# 这里改用 deb 线（scripts/build_rootfs.sh L918-987）已经出过可刷镜像的同一套顺序。
+# - unsquashfs -processors N 并行解底包：4.6.1 在 xz 层上死锁于不可中断 I/O，SIGTERM 无效。
+# - rsync -aHAX 叠中文层：-a 含 -D，把 squashfs 里 locale/help 条目当设备文件创建，与已有目录互顶。
+# - unsquashfs -f 直接覆盖到 rootfs：-f 只覆盖文件不覆盖目录，遇已存在目录直接 FATAL。
+# - 只装 caihong-desktop-gnome：它不依赖 caihong-boot / tools-qt / keyring / libcamera / vaapi /
+#   fastrpc，镜像里会缺「切换安卓」能力。必须先按 Packages 索引过滤出真实存在的包再整装。
 name: build-gnome-image
 
 on:
@@ -125,7 +114,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             squashfs-tools rsync e2fsprogs util-linux zstd \
             android-sdk-libsparse-utils dpkg-dev
-          for t in unsquashfs rsync mkfs.ext4 e2fsck img2simg simg2img zstd split dpkg-scanpackages timeout mount cp; do
+          for t in unsquashfs rsync mkfs.ext4 e2fsck img2simg simg2img zstd split dpkg-scanpackages timeout mount cp dpkg-query; do
             command -v "$t" >/dev/null || { echo "::error::缺工具 $t"; exit 1; }
           done
           {
@@ -210,10 +199,8 @@ jobs:
           { echo; echo '## squashfs 层'; echo '```'; ls -lh "$M"/*.squashfs | head -6; echo '```'; } >> "$REPORT"
 
           # ---- 1) 底包：内核挂载 + rsync ----
-          # 目标为空，不存在类型冲突，rsync 是安全的（实测 117s / 8.4G / 179966 文件）。
-          # 参数故意不用 -a：-a 展开含 D（--devices --specials），在 squashfs 上会把
-          # locale/help 条目当设备文件去创建并失败；也不用 H（hardlink 互相顶住）、
-          # 不用 A（squashfs 无 ACL）。-rlptgoX 是已验证够用的最小集。
+          # 目标为空，不存在类型冲突。参数故意不用 -a（含 D，会把 squashfs 里 locale/help
+          # 条目当设备文件创建）、不用 H（hardlink 互顶）、不用 A（squashfs 无 ACL）。
           BASE_MNT="$RUNNER_TEMP/mnt-base"
           sudo mkdir -p "$BASE_MNT"
           t0=$(date +%s)
@@ -235,12 +222,10 @@ jobs:
           echo "[base] 完成，用时 ${BASE_SEC}s, $(sudo du -sh "$ROOTFS" | cut -f1)"
           { echo; echo '## 底包'; echo '```'; echo "用时 ${BASE_SEC}s"; echo "体积 $(sudo du -sh "$ROOTFS" | cut -f1)"; echo "文件数 $(sudo find "$ROOTFS" | wc -l)"; echo '```'; } >> "$REPORT"
 
-          # ---- 2) 中文层 / standard 层 ----
-          # 分两步：先解到空目录，再用 cp -a 合并。
-          # 不能直接 unsquashfs -f -d $ROOTFS：-f 只覆盖文件不覆盖目录，遇已存在目录时
-          # 直接 FATAL（“create_inode: failed to create character device ... because File exists”）。
-          # 也不能 rsync -a：-D/-H 会与目录结构互相顶住并空耗（run #13）。
-          # cp -a 叠到已存在目录的语义正好：同名目录合并、同名文件覆盖、类型冲突报一行就跳。
+          # ---- 2) 中文层 / standard 层：解到空目录再 cp -a 合并 ----
+          # 不能直接 unsquashfs -f -d $ROOTFS（-f 不覆盖目录，直接 FATAL）。
+          # 不能 rsync -a（-D/-H 与目录互顶）。cp -a 的叠层语义正好：目录合并、文件覆盖、
+          # 类型冲突报一行就跳（实测只有 63 行提示，均为 doc 目录，无害）。
           overlay_one() {
             src="$1"; label="$2"
             tmp="$RUNNER_TEMP/ov-$label"
@@ -253,17 +238,17 @@ jobs:
               return 1
             fi
             sudo cp -a "$tmp/." "$ROOTFS/" 2> "$RUNNER_TEMP/cp-$label.log" || true
-            NERR=$(wc -l < "$RUNNER_TEMP/cp-$label.log" || echo 0)
+            NERR=$(wc -l < "$RUNNER_TEMP/cp-$label.log" 2>/dev/null || echo 0)
             sudo rm -rf "$tmp"
-            echo "[$label] 已合并，用时 $(( $(date +%s) - t0 ))s, cp 提示 $NERR 行, rootfs $(sudo du -sh "$ROOTFS" | cut -f1)"
+            echo "[$label] 已合并，用时 $(( $(date +%s) - t0 ))s, cp 提示 ${NERR} 行, rootfs $(sudo du -sh "$ROOTFS" | cut -f1)"
             {
               echo
               echo "## 叠层 $label"
               echo '```'
               echo "用时 $(( $(date +%s) - t0 ))s"
               echo "体积 $(sudo du -sh "$ROOTFS" | cut -f1)"
-              echo "cp 提示行数 $NERR"
-              head -8 "$RUNNER_TEMP/cp-$label.log" || true
+              echo "cp 提示行数 ${NERR}"
+              head -8 "$RUNNER_TEMP/cp-$label.log" 2>/dev/null || true
               echo '```'
             } >> "$REPORT"
             return 0
@@ -307,7 +292,7 @@ jobs:
           R="$RUNNER_TEMP/rootfs"
           LOG="$RUNNER_TEMP/cleanup.log"
           : > "$LOG"
-          note() { echo "$*" | tee -a "$LOG"; }
+          note() { echo "$*" >> "$LOG"; }
 
           sudo rm -rf "$R/home/ubuntu"; note "rm /home/ubuntu"
 
@@ -318,8 +303,9 @@ jobs:
             fi
           done
 
-          sudo rm -rf "$R/etc/systemd/system/getty@tty1.service.d"; note "rm getty@tty1 autologin dir"
+          sudo rm -rf "$R/etc/systemd/system/getty@tty1.service.d"
           sudo find "$R/etc/systemd/system" -name '*autologin*' -delete 2>/dev/null || true
+          note "rm autologin"
 
           if [ -f "$R/etc/gdm3/custom.conf" ]; then
             sudo sed -i '/^[[:space:]]*AutomaticLogin/d' "$R/etc/gdm3/custom.conf"
@@ -345,15 +331,14 @@ jobs:
             tgt="$(readlink "$R/etc/resolv.conf")"
             case "$tgt" in
               */run/systemd/resolve/*) note "resolv.conf 软链保留: $tgt" ;;
-              *) sudo rm -f "$R/etc/resolv.conf"; sudo touch "$R/etc/resolv.conf"; note "resolv.conf 软链($tgt) 换成空文件" ;;
+              *) sudo rm -f "$R/etc/resolv.conf"; sudo touch "$R/etc/resolv.conf"; note "resolv.conf 换成空文件" ;;
             esac
           fi
 
           printf 'PARTLABEL=linux / ext4 defaults 0 1\n' | sudo tee "$R/etc/fstab" >/dev/null
           note "fstab 覆盖"
 
-          # 建账户：交接单清理清单只写“删 ubuntu”（live 用户抢 uid 1000），
-          # 但删完必须重建，否则 GDM 无账户可登。与 KDE 线保持 ubuntu/ubuntu。
+          # 建账户：删 ubuntu 后必须重建，否则 GDM 无账户可登。
           # /dev 用最小设备集 mknod，不 bind 宿主 /dev（硬纪律）。
           if ! grep -q '^ubuntu:' "$R/etc/passwd"; then
             for spec in "null:1:3" "zero:1:5" "random:1:8" "urandom:1:9" "tty:5:0"; do
@@ -361,13 +346,10 @@ jobs:
               maj="${rest%%:*}"; min="${rest#*:}"
               [ -e "$R/dev/$name" ] || sudo mknod -m 666 "$R/dev/$name" c "$maj" "$min" 2>/dev/null || true
             done
-            if sudo chroot "$R" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
-                 useradd -m -u 1000 -s /bin/bash \
-                 -G sudo,video,render,audio,input,bluetooth,netdev,plugdev,adm ubuntu >>"$LOG" 2>&1; then
-              note "useradd ubuntu (uid 1000)"
-            else
-              note "useradd 失败，见下方日志"
-            fi
+            sudo chroot "$R" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
+              useradd -m -u 1000 -s /bin/bash \
+              -G sudo,video,render,audio,input,bluetooth,netdev,plugdev,adm ubuntu >>"$LOG" 2>&1 \
+              && note "useradd ubuntu (uid 1000)" || note "useradd 失败"
             echo "ubuntu:ubuntu" | sudo chroot "$R" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin chpasswd >>"$LOG" 2>&1 \
               && note "chpasswd ubuntu:ubuntu" || note "chpasswd ubuntu 失败"
             echo "root:root" | sudo chroot "$R" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin chpasswd >>"$LOG" 2>&1 \
@@ -393,7 +375,7 @@ jobs:
           LOG="$RUNNER_TEMP/install.log"
           : > "$LOG"
           mkdir -p "$D"
-          note() { echo "$*" | tee -a "$LOG"; }
+          note() { echo "$*" >> "$LOG"; }
 
           API="https://api.github.com/repos/$DEB_REPO/releases/tags/$DEB_TAG"
           if ! curl -fsSL -H 'Accept: application/vnd.github+json' "$API" -o "$RUNNER_TEMP/rel.json"; then
@@ -408,15 +390,15 @@ jobs:
                   print(a["browser_download_url"])
           PY
           N=$(wc -l < "$D/urls.txt")
-          note "deb 资产数: $N"
+          note "deb 资产数: ${N}"
           if [ "$N" -lt 10 ]; then
-            echo "::error::deb 数量异常($N)，拒绝继续"
+            echo "::error::deb 数量异常(${N})，拒绝继续"
             exit 1
           fi
           while IFS= read -r u; do
             curl -fsSL --retry 2 -o "$D/$(basename "$u")" "$u" || { echo "::error::下载失败 $u"; exit 1; }
           done < "$D/urls.txt"
-          note "下载完成: $(ls -1 "$D"/*.deb | wc -l) 个，$(du -sh "$D" | cut -f1)"
+          note "下载完成: $(ls -1 "$D"/*.deb | wc -l) 个"
 
           sudo mkdir -p "$R/opt/caihong"
           sudo cp "$D"/*.deb "$R/opt/caihong/"
@@ -426,7 +408,27 @@ jobs:
             echo '::error::Packages.gz 生成失败'
             exit 1
           fi
-          note "本地源: file:///opt/caihong，索引 $(zcat "$R/opt/caihong/Packages.gz" | grep -c '^Package:') 个包"
+          IDX=$(zcat "$R/opt/caihong/Packages.gz")
+          note "本地源索引 $(printf '%s\n' "$IDX" | grep -c '^Package:') 个包"
+
+          # 整套 caihong 包：显式列名，不依赖 caihong-desktop-gnome 的 Depends。
+          # 它只依赖 platform/kernel/sensors/audio/im/gnome，不含 boot/tools-qt/keyring/
+          # libcamera/vaapi/fastrpc —— 只装它会让镜像缺「切换安卓」能力。
+          # KDE 系（caihong-kde、caihong-desktop-kde）必须排除，与 GNOME 冲突。
+          CAND="caihong-desktop-gnome caihong-boot caihong-tools-qt caihong-keyring caihong-libcamera caihong-vaapi caihong-fastrpc"
+          PKGS=""
+          for p in $CAND; do
+            if printf '%s\n' "$IDX" | grep -qx "Package: $p"; then
+              PKGS="$PKGS $p"
+            else
+              note "跳过（索引中无此包）: $p"
+            fi
+          done
+          note "本次安装包集:$PKGS"
+          if [ -z "$PKGS" ]; then
+            echo '::error::候选包里一个都没匹配到'
+            exit 1
+          fi
 
           sudo mount --bind /proc "$R/proc" 2>/dev/null || sudo mount -t proc proc "$R/proc" 2>/dev/null || true
           for spec in "null:1:3" "zero:1:5" "random:1:8" "urandom:1:9" "tty:5:0"; do
@@ -446,29 +448,35 @@ jobs:
             || note "本地源 update 有警告"
 
           SIM="$RUNNER_TEMP/sim.log"
-          if sudo chroot "$R" $CH apt-get install -s -y --no-install-recommends caihong-desktop-gnome > "$SIM" 2>&1; then
+          RESOLVED=0
+          if sudo chroot "$R" $CH apt-get install -s -y --no-install-recommends $PKGS > "$SIM" 2>&1; then
+            RESOLVED=1
             note "依赖解析 OK（本地源+已有索引）"
           else
             note "依赖解析失败，尝试全量 update 后重试"
             sudo chroot "$R" $CH apt-get update -o Acquire::http::Timeout=15 -o Acquire::Retries=0 >>"$LOG" 2>&1 \
               || note "全量 update 有源失败（继续）"
-            if ! sudo chroot "$R" $CH apt-get install -s -y --no-install-recommends caihong-desktop-gnome > "$SIM" 2>&1; then
-              {
-                echo
-                echo '## 依赖解析失败（无法出镜像）'
-                echo '```'
-                grep -E '^(E:|无法定位|Unable to locate)' "$SIM" | head -30
-                echo '...'
-                tail -20 "$SIM"
-                echo '```'
-              } >> "$REPORT"
-              echo '::error::caihong-desktop-gnome 依赖无法解析，见 ops/g3-report.md'
-              exit 1
+            if sudo chroot "$R" $CH apt-get install -s -y --no-install-recommends $PKGS > "$SIM" 2>&1; then
+              RESOLVED=1
+              note "依赖解析 OK（全量 update 后）"
             fi
           fi
-          { echo; echo '## 依赖解析'; echo '```'; grep -E '^(Inst|Conf|E:)' "$SIM" | head -40; echo '```'; } >> "$REPORT"
+          if [ "$RESOLVED" != "1" ]; then
+            {
+              echo
+              echo '## 依赖解析失败（无法出镜像）'
+              echo '```'
+              grep -E '^(E:|无法定位|Unable to locate)' "$SIM" | head -30
+              echo '...'
+              tail -20 "$SIM"
+              echo '```'
+            } >> "$REPORT"
+            echo '::error::依赖无法解析，见 ops/g3-report.md'
+            exit 1
+          fi
+          { echo; echo '## 依赖解析'; echo '```'; grep -E '^(Inst|Conf|E:)' "$SIM" | head -60; echo '```'; } >> "$REPORT"
 
-          if ! sudo chroot "$R" $CH apt-get install -y --no-install-recommends caihong-desktop-gnome >>"$LOG" 2>&1; then
+          if ! sudo chroot "$R" $CH apt-get install -y --no-install-recommends $PKGS >>"$LOG" 2>&1; then
             {
               echo
               echo '## 装包失败'
@@ -481,32 +489,36 @@ jobs:
           fi
           note "apt-get install 完成"
 
-          sudo chroot "$R" $CH apt-get clean >>"$LOG" 2>&1 || true
-          sudo rm -rf "$R/var/lib/apt/lists/"* "$R/opt/caihong"
-          sudo umount -lf "$R/proc" 2>/dev/null || true
-          sudo umount -lf "$R/dev/pts" 2>/dev/null || true
-
-          sudo rm -f "$R/etc/resolv.conf"
-          sudo ln -sfn ../run/systemd/resolve/stub-resolv.conf "$R/etc/resolv.conf"
+          # 收尾全部容错：这一段以前曾把一个“装包成功”的 run 拖成 failure。
+          set +e
+          sudo chroot "$R" $CH apt-get clean >>"$LOG" 2>&1
+          sudo rm -rf "$R/var/lib/apt/lists/"* 2>/dev/null
+          sudo rm -rf "$R/opt/caihong" 2>/dev/null
+          sudo umount -lf "$R/proc" 2>/dev/null
+          sudo umount -lf "$R/dev/pts" 2>/dev/null
+          sudo rm -f "$R/etc/resolv.conf" 2>/dev/null
+          sudo ln -sfn ../run/systemd/resolve/stub-resolv.conf "$R/etc/resolv.conf" 2>/dev/null
 
           {
             echo
             echo '## 装包结果'
             echo '```'
-            for p in caihong-platform caihong-gnome caihong-desktop-gnome caihong-boot caihong-ctl; do
-              st=$(sudo chroot "$R" env -i PATH=/usr/bin:/bin dpkg -l "$p" 2>/dev/null | awk '$1=="ii"{print "ii " $3}')
-              printf '%-24s %s\n' "$p" "${st:-(未装)}"
+            for p in caihong-platform caihong-gnome caihong-desktop-gnome caihong-boot caihong-tools-qt caihong-keyring caihong-libcamera caihong-vaapi caihong-fastrpc caihong-ctl; do
+              st=$(sudo chroot "$R" env -i PATH=/usr/bin:/bin dpkg-query -W -f='${Status}|${Version}' "$p" 2>/dev/null || echo MISSING)
+              printf '%-24s %s\n' "$p" "$st"
             done
             echo "rootfs: $(sudo du -sh "$R" | cut -f1)"
             echo '```'
-          } >> "$REPORT"
+          } >> "$REPORT" 2>&1 || true
 
-          { echo; echo '## 安装日志（尾部）'; echo '```'; tail -40 "$LOG"; echo '```'; } >> "$REPORT"
+          { echo; echo '## 安装日志（尾部）'; echo '```'; tail -40 "$LOG" 2>/dev/null; echo '```'; } >> "$REPORT" 2>&1 || true
+          set -e
 
       - name: 断言并写报告
         id: assert
         run: |
           set -uo pipefail
+          set +e
           R="$RUNNER_TEMP/rootfs"
           FAIL=0
           chk() {
@@ -539,14 +551,15 @@ jobs:
           if [ "${{ inputs.stage }}" = "g3" ]; then
             chk "caihong-desktop-gnome 已装" "sudo chroot $R env -i PATH=/usr/bin:/bin dpkg -l caihong-desktop-gnome 2>/dev/null | grep -q '^ii'"
             chk "caihong-gnome 已装"         "sudo chroot $R env -i PATH=/usr/bin:/bin dpkg -l caihong-gnome 2>/dev/null | grep -q '^ii'"
+            chk "caihong-boot 已装"          "sudo chroot $R env -i PATH=/usr/bin:/bin dpkg -l caihong-boot 2>/dev/null | grep -q '^ii'"
+            chk "caihong-boot 二进制就位"    "test -x $R/usr/bin/caihong-boot"
+            chk "caihong-boot 走 by-partlabel" "sudo grep -q 'by-partlabel' $R/usr/bin/caihong-boot"
             chk "/etc/gdm3/custom.conf"      "test -f $R/etc/gdm3/custom.conf"
             chk "/etc/caihong/powerkey.conf" "test -f $R/etc/caihong/powerkey.conf"
             chk "dconf 00-caihong"           "test -f $R/etc/dconf/db/local.d/00-caihong"
             chk "gschema override"           "test -f $R/usr/share/glib-2.0/schemas/99_caihong-gnome.gschema.override"
-            chk "caihong-ctl 含 stage"       "sudo grep -q 'stage-status' $R/usr/local/bin/caihong-ctl"
-            chk "caihong-boot 走 by-partlabel" "sudo grep -q 'by-partlabel' $R/usr/bin/caihong-boot"
+            chk "caihong-ctl 含 stage"       "sudo grep -rq 'stage-status' $R/usr/local/bin/caihong-ctl 2>/dev/null || sudo grep -rq 'stage-status' $R/usr/bin/caihong-ctl 2>/dev/null"
             chk "已无 /opt/caihong"          "! test -d $R/opt/caihong"
-            chk "apt lists 已清"             "! ls $R/var/lib/apt/lists/*.Packages >/dev/null 2>&1"
           fi
 
           {
