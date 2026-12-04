@@ -18,19 +18,27 @@ data class ShellResult(
 }
 
 object RootShell {
-    private const val TIMEOUT_SECONDS = 8L
+    private const val DEFAULT_TIMEOUT_SECONDS = 8L
 
-    suspend fun runRoot(command: String): ShellResult = withContext(Dispatchers.IO) {
-        exec(listOf("su", "-c", command))
-    }
+    suspend fun runRoot(command: String): ShellResult = runRoot(command, DEFAULT_TIMEOUT_SECONDS)
+
+    /**
+     * 刷分区 / dd 备份用。0.5 GB 的 boot 分区在 UFS 上 dd 完再加 fsync，8 秒根本不够，
+     * 超时会被 kill 在半途，分区就是半个镜像。这里单独给长超时。
+     */
+    suspend fun runRootLong(command: String, timeoutSeconds: Long = 300L): ShellResult =
+        runRoot(command, timeoutSeconds)
+
+    suspend fun runRoot(command: String, timeoutSeconds: Long): ShellResult =
+        withContext(Dispatchers.IO) { exec(listOf("su", "-c", command), timeoutSeconds) }
 
     suspend fun runUser(vararg args: String): ShellResult = withContext(Dispatchers.IO) {
-        exec(args.toList())
+        exec(args.toList(), DEFAULT_TIMEOUT_SECONDS)
     }
 
     fun quoteArg(arg: String): String = "'" + arg.replace("'", "'\"'\"'") + "'"
 
-    private fun exec(command: List<String>): ShellResult {
+    private fun exec(command: List<String>, timeoutSeconds: Long): ShellResult {
         return try {
             val process = ProcessBuilder(command).start()
             val stdoutBytes = ByteArrayOutputStream()
@@ -39,7 +47,7 @@ object RootShell {
             val outThread = drainAsync(process.inputStream, stdoutBytes)
             val errThread = drainAsync(process.errorStream, stderrBytes)
 
-            val finished = process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
             if (!finished) {
                 process.destroyForcibly()
                 outThread.join(300)
@@ -47,7 +55,7 @@ object RootShell {
                 return ShellResult(
                     exitCode = -1,
                     stdout = stdoutBytes.toString(StandardCharsets.UTF_8.name()),
-                    stderr = "命令执行超时 (${TIMEOUT_SECONDS}s)",
+                    stderr = "命令执行超时 (${timeoutSeconds}s)",
                 )
             }
             outThread.join(500)
