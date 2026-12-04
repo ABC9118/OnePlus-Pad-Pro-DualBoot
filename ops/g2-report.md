@@ -1,4 +1,4 @@
-# G2 叠层报告 2026-12-04T12:27:26Z
+# G2 叠层报告 2026-12-04T12:31:35Z
 
 ## 环境
 ```
@@ -49,7 +49,7 @@ casper squashfs 层数: 21
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   43G  102G  30% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 699720 18830008    4% /
+/dev/root      19529728 699724 18830004    4% /
 ```
 
 ## squashfs superblock
@@ -85,7 +85,7 @@ rootfs: 6.1G
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   49G   96G  34% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 879556 18650172    5% /
+/dev/root      19529728 879560 18650168    5% /
 ```
 
 ## 清理日志
@@ -102,6 +102,11 @@ rm ubiquity / casper
 hostname=caihong, machine-id 清空
 resolv.conf 软链保留: ../run/systemd/resolve/stub-resolv.conf
 fstab 覆盖
+useradd ubuntu (uid 1000)
+BAD PASSWORD: The password is shorter than 8 characters
+chpasswd ubuntu:ubuntu
+BAD PASSWORD: The password is shorter than 8 characters
+chpasswd root:root
 Created symlink /home/runner/work/_temp/rootfs/etc/systemd/system/default.target → /usr/lib/systemd/system/graphical.target.
 Synchronizing state of gdm3.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.
 Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/runner/work/_temp/rootfs enable gdm3
@@ -114,29 +119,32 @@ Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/runner/work/_temp/
 | gnome-shell 存在 | PASS |
 | gdm3 存在 | PASS |
 | rsync 存在 | PASS |
-| passwd 无 ubuntu | PASS |
+| ubuntu 用户 uid 1000 | PASS |
+| ubuntu 在 sudo 组 | PASS |
+| ubuntu 有密码条目 | **FAIL** |
+| ubuntu 家目录存在 | PASS |
 | 无 /etc/casper.conf | PASS |
 | machine-id 为 0 字节 | PASS |
 | hostname 为 caihong | PASS |
 | fstab 为 PARTLABEL=linux | PASS |
-| default.target -> graphical | PASS |
+| default.target graphical | PASS |
 | dpkg 数据库保留 | PASS |
 
 ## 树内事实
 ```
 gnome-shell: -rwxr-xr-x 1 root root 68360 Jul 30 08:18 /home/runner/work/_temp/rootfs/usr/bin/gnome-shell
 gdm3:        -rwxr-xr-x 1 root root 396056 Jun 22 16:05 /home/runner/work/_temp/rootfs/usr/sbin/gdm3
-MISSING
+ubuntu 条目: ubuntu:x:1000:1000::/home/ubuntu:/bin/bash
 dpkg 包数:   1531
 rootfs 体积: 6.1G
 ```
 
 ## ext4 产物
 ```
-USED  bytes : 6511857664
+USED  bytes : 6511923200
 raw   bytes : 8858370048
 raw   human : 8.3G
 label       : linux
 e2fsck -fn  : OK
-sha256      : cd8fdbea80ef927e40a9a450c40516b4a3a979aa58d946fb1ab878dbcdfaad21
+sha256      : 6ca84192249616542d2ede24089908c87c126abc8c70079589491db8d71de647
 ```
