@@ -1,4 +1,4 @@
-# GNOME g3 报告 2026-12-04T14:01:58Z
+# GNOME g3 报告 2026-12-04T14:18:30Z
 
 ## 环境
 ```
@@ -54,23 +54,31 @@ casper squashfs 层数: 21
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   43G  102G  30% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 699778 18829950    4% /
+/dev/root      19529728 699786 18829942    4% /
 ```
 
-## squashfs superblock
+## squashfs 层信息
 ```
-Found a valid SQUASHFS 4:0 superblock on /mnt/iso/casper/minimal.squashfs.
-Creation or last append time Wed Aug 26 10:09:43 2026
-Filesystem size 3112999897 bytes (3040038.96 Kbytes / 2968.79 Mbytes)
-Compression xz
-Block size 131072
-Filesystem is exportable via NFS
-Inodes are compressed
-Data is compressed
-Uids/Gids (Id table) are compressed
-Fragments are compressed
-Always-use-fragments option is not specified
-Xattrs are compressed
-Duplicates are removed
-Number of fragments 10218
+-r--r--r-- 1 root root  16M Aug 26 10:10 /mnt/iso/casper/minimal.de.squashfs
+-r--r--r-- 1 root root  16M Aug 26 10:10 /mnt/iso/casper/minimal.en.squashfs
+-r--r--r-- 1 root root  16M Aug 26 10:10 /mnt/iso/casper/minimal.es.squashfs
+-r--r--r-- 1 root root  16M Aug 26 10:10 /mnt/iso/casper/minimal.fr.squashfs
+-r--r--r-- 1 root root  16M Aug 26 10:11 /mnt/iso/casper/minimal.it.squashfs
+-r--r--r-- 1 root root  16M Aug 26 10:11 /mnt/iso/casper/minimal.no-languages.squashfs
+-r--r--r-- 1 root root  16M Aug 26 10:11 /mnt/iso/casper/minimal.pt.squashfs
+-r--r--r-- 1 root root  16M Aug 26 10:11 /mnt/iso/casper/minimal.ru.squashfs
+```
+
+## 解压（minimal）
+```
+方式: mount+rsync
+用时: 126s
+体积: 6.1G
+```
+
+## 解压（zh）
+```
+方式: mount+rsync
+用时: 2s
+体积: 49M
 ```
