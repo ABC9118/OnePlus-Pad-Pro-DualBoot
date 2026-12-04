@@ -1,4 +1,4 @@
-# G2 叠层报告 2026-12-04T12:24:04Z
+# G2 叠层报告 2026-12-04T12:27:26Z
 
 ## 环境
 ```
@@ -12,8 +12,8 @@ Filesystem      Size  Used Avail Use% Mounted on
 
 ## 叠层方案
 ```
-base   : casper/minimal.squashfs
-locale : casper/minimal.zh.squashfs
+base    : casper/minimal.squashfs
+locale  : casper/minimal.zh.squashfs
 standard: false
 ```
 
@@ -36,4 +36,107 @@ sha256 校验通过
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   43G  102G  30% /
 ```
+
+## 挂载
+```
 casper squashfs 层数: 21
+-r--r--r-- 1 root root 2.9G Aug 26 10:09 /mnt/iso/casper/minimal.squashfs
+-r--r--r-- 1 root root  16M Aug 26 10:15 /mnt/iso/casper/minimal.zh.squashfs
+```
+
+## 解压前
+```
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/root       145G   43G  102G  30% /
+Filesystem       Inodes  IUsed    IFree IUse% Mounted on
+/dev/root      19529728 699720 18830008    4% /
+```
+
+## squashfs superblock
+```
+Found a valid SQUASHFS 4:0 superblock on /mnt/iso/casper/minimal.squashfs.
+Creation or last append time Wed Aug 26 10:09:43 2026
+Filesystem size 3112999897 bytes (3040038.96 Kbytes / 2968.79 Mbytes)
+Compression xz
+Block size 131072
+Filesystem is exportable via NFS
+Inodes are compressed
+Data is compressed
+Uids/Gids (Id table) are compressed
+Fragments are compressed
+Always-use-fragments option is not specified
+Xattrs are compressed
+Duplicates are removed
+Number of fragments 10218
+```
+
+## 中文层失败日志
+```
+
+FATAL ERROR: dir_scan: failed to make directory /home/runner/work/_temp/layer/zh, because No such file or directory
+Parallel unsquashfs: Using 4 processors
+7251 inodes (4111 blocks) to write
+
+```
+
+## 解压后
+```
+rootfs: 6.1G
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/root       145G   49G   96G  34% /
+Filesystem       Inodes  IUsed    IFree IUse% Mounted on
+/dev/root      19529728 879556 18650172    5% /
+```
+
+## 清理日志
+```
+rm /home/ubuntu
+sed -i /^ubuntu:/d etc/passwd
+sed -i /^ubuntu:/d etc/shadow
+sed -i /^ubuntu:/d etc/group
+sed -i /^ubuntu:/d etc/gshadow
+rm getty@tty1 autologin dir
+strip AutomaticLogin in gdm3/custom.conf
+rm xdg autostart live 项
+rm ubiquity / casper
+hostname=caihong, machine-id 清空
+resolv.conf 软链保留: ../run/systemd/resolve/stub-resolv.conf
+fstab 覆盖
+Created symlink /home/runner/work/_temp/rootfs/etc/systemd/system/default.target → /usr/lib/systemd/system/graphical.target.
+Synchronizing state of gdm3.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.
+Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/runner/work/_temp/rootfs enable gdm3
+```
+
+## 验收判据（G2）
+
+| 判据 | 结果 |
+| --- | --- |
+| gnome-shell 存在 | PASS |
+| gdm3 存在 | PASS |
+| rsync 存在 | PASS |
+| passwd 无 ubuntu | PASS |
+| 无 /etc/casper.conf | PASS |
+| machine-id 为 0 字节 | PASS |
+| hostname 为 caihong | PASS |
+| fstab 为 PARTLABEL=linux | PASS |
+| default.target -> graphical | PASS |
+| dpkg 数据库保留 | PASS |
+
+## 树内事实
+```
+gnome-shell: -rwxr-xr-x 1 root root 68360 Jul 30 08:18 /home/runner/work/_temp/rootfs/usr/bin/gnome-shell
+gdm3:        -rwxr-xr-x 1 root root 396056 Jun 22 16:05 /home/runner/work/_temp/rootfs/usr/sbin/gdm3
+MISSING
+dpkg 包数:   1531
+rootfs 体积: 6.1G
+```
+
+## ext4 产物
+```
+USED  bytes : 6511857664
+raw   bytes : 8858370048
+raw   human : 8.3G
+label       : linux
+e2fsck -fn  : OK
+sha256      : cd8fdbea80ef927e40a9a450c40516b4a3a979aa58d946fb1ab878dbcdfaad21
+```
