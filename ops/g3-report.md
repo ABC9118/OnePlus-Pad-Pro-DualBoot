@@ -1,4 +1,4 @@
-# GNOME g3 报告 2026-12-04T14:18:30Z
+# GNOME g3 报告 2026-12-04T14:40:03Z
 
 ## 环境
 ```
@@ -54,10 +54,10 @@ casper squashfs 层数: 21
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   43G  102G  30% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 699786 18829942    4% /
+/dev/root      19529728 699778 18829950    4% /
 ```
 
-## squashfs 层信息
+## squashfs 层
 ```
 -r--r--r-- 1 root root  16M Aug 26 10:10 /mnt/iso/casper/minimal.de.squashfs
 -r--r--r-- 1 root root  16M Aug 26 10:10 /mnt/iso/casper/minimal.en.squashfs
@@ -65,20 +65,20 @@ Filesystem       Inodes  IUsed    IFree IUse% Mounted on
 -r--r--r-- 1 root root  16M Aug 26 10:10 /mnt/iso/casper/minimal.fr.squashfs
 -r--r--r-- 1 root root  16M Aug 26 10:11 /mnt/iso/casper/minimal.it.squashfs
 -r--r--r-- 1 root root  16M Aug 26 10:11 /mnt/iso/casper/minimal.no-languages.squashfs
--r--r--r-- 1 root root  16M Aug 26 10:11 /mnt/iso/casper/minimal.pt.squashfs
--r--r--r-- 1 root root  16M Aug 26 10:11 /mnt/iso/casper/minimal.ru.squashfs
 ```
 
-## 解压（minimal）
+## 底包
 ```
-方式: mount+rsync
-用时: 126s
-体积: 6.1G
+用时 117s
+体积 8.4G
+文件数 179966
 ```
 
-## 解压（zh）
+## 叠层失败 zh
 ```
-方式: mount+rsync
-用时: 2s
-体积: 49M
+create_inode: failed to create character device /home/runner/work/_temp/rootfs/usr/share/doc/gnome-user-docs-de, because File exists
+FATAL ERROR: create_inode: failed to create hardlink, because File exists
+Parallel unsquashfs: Using 1 processor
+7251 inodes (4111 blocks) to write
+
 ```
