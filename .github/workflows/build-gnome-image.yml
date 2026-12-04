@@ -186,6 +186,9 @@ jobs:
           LOG1="$RUNNER_TEMP/unsq1.log"
           M=/mnt/iso/casper
           rm -rf "$ROOTFS" "$LAYER"
+          # unsquashfs -d 只会建最后一级目录，父目录 $LAYER 必须先存在，
+          # 否则报 dir_scan: failed to make directory .../layer/zh, No such file or directory
+          mkdir -p "$LAYER"
 
           {
             echo
