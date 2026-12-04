@@ -1,13 +1,12 @@
 # caihong GNOME 产线（独立于 KDE 线，不改 scripts/p26/build_rootfs.sh）
 #
-# G1（本文件当前仅实现这一段）：只勘察，不产出镜像。
+# G1（当前只实现这一段）：只勘察，不产出镜像。
 #   下载官方 26.04 LTS ARM64 桌面 ISO → 校验 sha256 → 只读挂载 →
-#   把 install-sources.yaml / 各层 .size / 关键二进制探测结果写进 ops/g1-report.md
-#   并 commit 回仓（沙箱侧看不到 Actions 日志，只能这么取事实）。
+#   install-sources.yaml / 各层 .size / 关键二进制探测 → 写 ops/g1-report.md 并 commit 回仓。
+#   （沙箱侧看不到 Actions 日志，所以让 runner 把事实写回仓库）
 #
-# 注意：arm64 桌面 ISO 不在 releases.ubuntu.com（那里 26.04 只有 amd64），在 cdimage。
-# 26.04 桌面 ISO 已经没有 casper/filesystem.squashfs，改成 install-sources.yaml
-# + 多层 minimal*.squashfs —— 叠哪几层必须看 yaml 与层内容，不能猜。
+# 已知事实：arm64 桌面 ISO 在 cdimage.ubuntu.com（releases.ubuntu.com 只有 amd64）；
+# 26.04 桌面 ISO 没有 casper/filesystem.squashfs，改成 install-sources.yaml + 多层 squashfs。
 name: build-gnome-image
 
 on:
@@ -49,10 +48,18 @@ jobs:
 
       - name: 安装 squashfs-tools
         run: |
-          set -euo pipefail
-          sudo apt-get update -qq
+          set -uo pipefail
+          ok=0
+          for i in 1 2 3; do
+            if sudo apt-get -o Acquire::Retries=3 update -qq; then ok=1; break; fi
+            echo "apt update 第 $i 次失败，清索引重试"
+            sudo rm -rf /var/lib/apt/lists/*
+            sleep $((i * 10))
+          done
+          [ "$ok" = 1 ] || { echo '::error::apt-get update 连续失败'; exit 1; }
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq squashfs-tools file
-          unsquashfs -version | head -1
+          command -v unsquashfs
+          { echo; echo '## 工具'; echo '```'; (unsquashfs -version 2>&1 || true) | head -2; echo '```'; } >> "$REPORT"
 
       - name: 解析 ISO 地址并取官方 sha256
         id: iso
@@ -68,13 +75,7 @@ jobs:
             echo "::error::官方 SHA256SUMS 里没有 $NAME"
             exit 1
           fi
-          {
-            echo; echo '## ISO'; echo '```'
-            echo "url: $URL"
-            echo "name: $NAME"
-            echo "sha256: $WANT"
-            echo '```'
-          } >> "$REPORT"
+          { echo; echo '## ISO'; echo '```'; echo "url: $URL"; echo "name: $NAME"; echo "sha256: $WANT"; echo '```'; } >> "$REPORT"
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "sha=$WANT" >> "$GITHUB_OUTPUT"
@@ -128,7 +129,7 @@ jobs:
           shopt -s nullglob
           for f in $M/*.squashfs; do
             b="$(basename "$f")"
-            sz="$(du -h "$f" 2>&1 | cut -f1)"
+            sz="$(du -h "$f" 2>&1 | cut -f1 || true)"
             L=/tmp/list.txt
             : > "$L"
             st=ok
@@ -139,7 +140,7 @@ jobs:
             G=$(grep -cE '/usr/(bin|sbin)/gnome-shell$' "$L" 2>/dev/null || true)
             D=$(grep -cE '/usr/(bin|sbin)/gdm3$' "$L" 2>/dev/null || true)
             R=$(grep -cE '/usr/bin/rsync$' "$L" 2>/dev/null || true)
-            echo "$b size=$sz entries=$CNT gnome-shell=$G gdm3=$D rsync=$R $st"
+            echo "$b size=$sz entries=$CNT gs=$G gdm3=$D rsync=$R $st"
             echo "| \`$b\` | $sz | $CNT | $G | $D | $R | $st |" >> "$REPORT"
           done
           df -h / >> "$REPORT"
@@ -158,6 +159,7 @@ jobs:
           git config user.email "bot@users.noreply.github.com"
           [ -s "$REPORT" ] || echo '(报告为空)' > "$REPORT"
           git add "$REPORT"
-          git commit -m "gnome(G1): ISO 勘察报告（install-sources + 分层探测）" || exit 0
+          git diff --cached --quiet && exit 0
+          git commit -m "gnome(G1): ISO 勘察报告 $(date -u +%FT%TZ)"
           git pull --rebase --autostash || true
           git push || true
