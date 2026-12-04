@@ -3,27 +3,27 @@
 # stage=g2：解 squashfs → 叠中文层 → 清理 live 残留 → 建账户 → 断言 → 出 ext4（只验），
 # stage=g3：在 g2 基础上装 caihong-desktop-gnome → sparse 硬化 → 分卷 → 发布 Release。
 #
-# 解压路径（两次迭代后的定论）：
-#   底包 minimal.squashfs → 内核 mount -t squashfs + rsync（单层，目标为空，无冲突）
-#   中文层 minimal.zh      → unsquashfs -f 直接覆盖到 rootfs（不经 rsync）
+# 解压路径（三次迭代后的定论，均为实测结论）：
+#   底包 minimal.squashfs → 内核 mount -t squashfs + rsync -rlptgoX（实测 117s / 8.4G / 179966 文件）
+#   中文层 minimal.zh      → unsquashfs 解到空目录 + cp -a 合并（不能直接解到非空目录）
 #
-# 为什么不用 rsync 叠中文层：run #13 实测报 299 knew “could not make way for new
-# device file: usr/share/locale-langpack/en” 与 “cannot delete non-empty directory”，
-# 卡 17 分钟。原因为 rsync -a 含 -D（--devices --specials），把 squashfs 里的 locale
-# 条目当设备文件去创建，而该路径已被底包目录占住；-H 又让 hardlink 集合互相顶住。
-# 改成 -rlptgoX（无 D/H/A）叠层，中文层交给 unsquashfs -f，类型冲突由它替换。
-#
-# 为什么不用 unsquashfs 并行解底包：4.6.1 的 -processors N 在 xz 层上会死锁在不可中断 I/O，
-# SIGTERM 杀不死，timeout 只能干等（run #11 卡 35 分钟、#12 同样）。
+# 历史失败与根因（不要重蹈）：
+# - unsquashfs -processors N 并行解底包：4.6.1 在 xz 层上死锁于不可中断 I/O，SIGTERM 无效，
+#   timeout 只能干等（run #11 卡 35 分钟、#12 同样）。
+# - rsync -aHAX 叠中文层：-a 含 -D（--devices --specials），把 squashfs 里 locale/help 条目
+#   当设备文件去创建，而路径已被底包目录占住；-H 又让 hardlink 互相顶住。
+#   run #13 报 299 knew “could not make way for new device file: usr/share/locale-langpack/en”，
+#   卡 17 分钟。
+# - unsquashfs -f 直接覆盖到 rootfs：-f 只覆盖文件不覆盖目录，遇已存在目录直接 FATAL
+#   “create_inode: failed to create character device ... because File exists”（run #14）。
 #
 # 依据 G1 实测（ops/g1-report.md）：26.04.1 桌面 arm64 ISO 没有 casper/filesystem.squashfs，
-# 而是 install-sources.yaml + 多层 squashfs；其中 casper/minimal.squashfs 单层就含
-# gnome-shell / gdm3 / rsync，其余 minimal.standard.* 与 minimal.<lang> 均为增量层。
+# 而是 install-sources.yaml + 多层 squashfs；casper/minimal.squashfs 单层就含 gnome-shell /
+# gdm3 / rsync，其余 minimal.standard.* 与 minimal.<lang> 均为增量层。
 #
 # sparse 段不用 scripts/pack_rootfs.sh：那条链会调 pack_and_verify.sh，而它硬依赖
 # caihong-linux-rootfs/rootfs/archlinuxarm（本分支已无），且第 37/57/61 行是无保护 cp。
-# 这里改用 deb 线（scripts/build_rootfs.sh L918-987）已经出过可刷镜像的同一套顺序：
-# mkfs.ext4 -d 直填 → e2fsck -fn → img2simg → fix_sparse_zero_metadata.py → 幂等自证。
+# 这里改用 deb 线（scripts/build_rootfs.sh L918-987）已经出过可刷镜像的同一套顺序。
 name: build-gnome-image
 
 on:
@@ -125,7 +125,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             squashfs-tools rsync e2fsprogs util-linux zstd \
             android-sdk-libsparse-utils dpkg-dev
-          for t in unsquashfs rsync mkfs.ext4 e2fsck img2simg simg2img zstd split dpkg-scanpackages timeout mount; do
+          for t in unsquashfs rsync mkfs.ext4 e2fsck img2simg simg2img zstd split dpkg-scanpackages timeout mount cp; do
             command -v "$t" >/dev/null || { echo "::error::缺工具 $t"; exit 1; }
           done
           {
@@ -196,7 +196,7 @@ jobs:
           ROOTFS="$RUNNER_TEMP/rootfs"
           M=/mnt/iso/casper
           sudo umount -lf "$RUNNER_TEMP"/mnt-* 2>/dev/null || true
-          sudo rm -rf "$ROOTFS" "$RUNNER_TEMP"/mnt-*
+          sudo rm -rf "$ROOTFS" "$RUNNER_TEMP"/mnt-* "$RUNNER_TEMP"/ov-*
           mkdir -p "$ROOTFS"
 
           {
@@ -210,10 +210,10 @@ jobs:
           { echo; echo '## squashfs 层'; echo '```'; ls -lh "$M"/*.squashfs | head -6; echo '```'; } >> "$REPORT"
 
           # ---- 1) 底包：内核挂载 + rsync ----
-          # 目标为空，不存在类型冲突，rsync 是安全的。
+          # 目标为空，不存在类型冲突，rsync 是安全的（实测 117s / 8.4G / 179966 文件）。
           # 参数故意不用 -a：-a 展开含 D（--devices --specials），在 squashfs 上会把
           # locale/help 条目当设备文件去创建并失败；也不用 H（hardlink 互相顶住）、
-          # 不用 A（squashfs 无 ACL）。-rlptgoX 是这里已验证够用的最小集。
+          # 不用 A（squashfs 无 ACL）。-rlptgoX 是已验证够用的最小集。
           BASE_MNT="$RUNNER_TEMP/mnt-base"
           sudo mkdir -p "$BASE_MNT"
           t0=$(date +%s)
@@ -231,24 +231,42 @@ jobs:
             sudo timeout -s KILL 2400 unsquashfs -no-progress -processors 1 -d "$ROOTFS" "$M/minimal.squashfs" > "$RUNNER_TEMP/unsq-base.log" 2>&1 \
               || { echo '::error::底包解压失败'; tail -20 "$RUNNER_TEMP/unsq-base.log"; exit 1; }
           fi
-          echo "[base] 完成，用时 $(( $(date +%s) - t0 ))s, $(sudo du -sh "$ROOTFS" | cut -f1)"
-          { echo; echo '## 底包'; echo '```'; echo "用时 $(( $(date +%s) - t0 ))s"; echo "体积 $(sudo du -sh "$ROOTFS" | cut -f1)"; echo "文件数 $(sudo find "$ROOTFS" | wc -l)"; echo '```'; } >> "$REPORT"
+          BASE_SEC=$(( $(date +%s) - t0 ))
+          echo "[base] 完成，用时 ${BASE_SEC}s, $(sudo du -sh "$ROOTFS" | cut -f1)"
+          { echo; echo '## 底包'; echo '```'; echo "用时 ${BASE_SEC}s"; echo "体积 $(sudo du -sh "$ROOTFS" | cut -f1)"; echo "文件数 $(sudo find "$ROOTFS" | wc -l)"; echo '```'; } >> "$REPORT"
 
-          # ---- 2) 中文层 / standard 层：unsquashfs -f 直接覆盖 ----
-          # 不走 rsync：叠层时目标已非空，rsync 遇到目录/文件类型冲突只能报错跳过，
-          # 叠不上且空耗时间（run #13 就是这么卡了 17 分钟）。unsquashfs -f 会直接
-          # 替换冲突项，语义就是“覆盖”，且单线程处理 100-300M 的小层不会有并行死锁。
+          # ---- 2) 中文层 / standard 层 ----
+          # 分两步：先解到空目录，再用 cp -a 合并。
+          # 不能直接 unsquashfs -f -d $ROOTFS：-f 只覆盖文件不覆盖目录，遇已存在目录时
+          # 直接 FATAL（“create_inode: failed to create character device ... because File exists”）。
+          # 也不能 rsync -a：-D/-H 会与目录结构互相顶住并空耗（run #13）。
+          # cp -a 叠到已存在目录的语义正好：同名目录合并、同名文件覆盖、类型冲突报一行就跳。
           overlay_one() {
             src="$1"; label="$2"
+            tmp="$RUNNER_TEMP/ov-$label"
             t0=$(date +%s)
-            if sudo timeout -s KILL 1800 unsquashfs -no-progress -processors 1 -f -d "$ROOTFS" "$src" > "$RUNNER_TEMP/unsq-$label.log" 2>&1; then
-              echo "[$label] 已叠入，用时 $(( $(date +%s) - t0 ))s, rootfs $(sudo du -sh "$ROOTFS" | cut -f1)"
-              { echo; echo "## 叠层 $label"; echo '```'; echo "用时 $(( $(date +%s) - t0 ))s"; echo "体积 $(sudo du -sh "$ROOTFS" | cut -f1)"; tail -3 "$RUNNER_TEMP/unsq-$label.log"; echo '```'; } >> "$REPORT"
-              return 0
+            sudo rm -rf "$tmp"; mkdir -p "$tmp"
+            if ! sudo timeout -s KILL 1800 unsquashfs -no-progress -processors 1 -d "$tmp" "$src" > "$RUNNER_TEMP/unsq-$label.log" 2>&1; then
+              echo "[$label] 解压到临时目录失败"
+              tail -15 "$RUNNER_TEMP/unsq-$label.log"
+              { echo; echo "## 叠层失败 $label"; echo '```'; tail -20 "$RUNNER_TEMP/unsq-$label.log"; echo '```'; } >> "$REPORT"
+              return 1
             fi
-            echo "[$label] 叠层失败"
-            { echo; echo "## 叠层失败 $label"; echo '```'; tail -20 "$RUNNER_TEMP/unsq-$label.log"; echo '```'; } >> "$REPORT"
-            return 1
+            sudo cp -a "$tmp/." "$ROOTFS/" 2> "$RUNNER_TEMP/cp-$label.log" || true
+            NERR=$(wc -l < "$RUNNER_TEMP/cp-$label.log" || echo 0)
+            sudo rm -rf "$tmp"
+            echo "[$label] 已合并，用时 $(( $(date +%s) - t0 ))s, cp 提示 $NERR 行, rootfs $(sudo du -sh "$ROOTFS" | cut -f1)"
+            {
+              echo
+              echo "## 叠层 $label"
+              echo '```'
+              echo "用时 $(( $(date +%s) - t0 ))s"
+              echo "体积 $(sudo du -sh "$ROOTFS" | cut -f1)"
+              echo "cp 提示行数 $NERR"
+              head -8 "$RUNNER_TEMP/cp-$label.log" || true
+              echo '```'
+            } >> "$REPORT"
+            return 0
           }
 
           if [ -f "$M/minimal.zh.squashfs" ]; then
@@ -280,7 +298,7 @@ jobs:
           set -uo pipefail
           sudo umount -lf /mnt/iso || true
           sudo umount -lf "$RUNNER_TEMP"/mnt-* 2>/dev/null || true
-          rm -rf "$RUNNER_TEMP/iso" "$RUNNER_TEMP/layer" "$RUNNER_TEMP"/mnt-* || true
+          rm -rf "$RUNNER_TEMP/iso" "$RUNNER_TEMP/layer" "$RUNNER_TEMP"/mnt-* "$RUNNER_TEMP"/ov-* || true
           df -h / | sed -n '1,2p'
 
       - name: 清理 live 残留 + 建账户
@@ -377,7 +395,6 @@ jobs:
           mkdir -p "$D"
           note() { echo "$*" | tee -a "$LOG"; }
 
-          # ---- 1) 拉 deb 资产清单并下载 ----
           API="https://api.github.com/repos/$DEB_REPO/releases/tags/$DEB_TAG"
           if ! curl -fsSL -H 'Accept: application/vnd.github+json' "$API" -o "$RUNNER_TEMP/rel.json"; then
             echo "::error::取不到 $DEB_REPO 的 release $DEB_TAG"
@@ -401,9 +418,6 @@ jobs:
           done < "$D/urls.txt"
           note "下载完成: $(ls -1 "$D"/*.deb | wc -l) 个，$(du -sh "$D" | cut -f1)"
 
-          # ---- 2) 建本地源 + 生成 Packages 索引 ----
-          # 目录式 file: 源必须有 Packages/Packages.gz，否则 apt 报
-          # E: Unable to locate package（早期就是这么挂的）。
           sudo mkdir -p "$R/opt/caihong"
           sudo cp "$D"/*.deb "$R/opt/caihong/"
           echo 'deb [trusted=yes] file:///opt/caihong ./' | sudo tee "$R/etc/apt/sources.list.d/caihong.list" >/dev/null
@@ -414,7 +428,6 @@ jobs:
           fi
           note "本地源: file:///opt/caihong，索引 $(zcat "$R/opt/caihong/Packages.gz" | grep -c '^Package:') 个包"
 
-          # ---- 3) chroot 准备：/proc + 最小 /dev + resolv.conf ----
           sudo mount --bind /proc "$R/proc" 2>/dev/null || sudo mount -t proc proc "$R/proc" 2>/dev/null || true
           for spec in "null:1:3" "zero:1:5" "random:1:8" "urandom:1:9" "tty:5:0"; do
             name="${spec%%:*}"; rest="${spec#*:}"
@@ -426,7 +439,6 @@ jobs:
 
           CH="env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=dumb DEBIAN_FRONTEND=noninteractive"
 
-          # ---- 4) 先只刷本地源，再看能否解析 ----
           sudo chroot "$R" $CH apt-get update \
             -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/caihong.list \
             -o Dir::Etc::sourceparts=- \
@@ -456,7 +468,6 @@ jobs:
           fi
           { echo; echo '## 依赖解析'; echo '```'; grep -E '^(Inst|Conf|E:)' "$SIM" | head -40; echo '```'; } >> "$REPORT"
 
-          # ---- 5) 真装 ----
           if ! sudo chroot "$R" $CH apt-get install -y --no-install-recommends caihong-desktop-gnome >>"$LOG" 2>&1; then
             {
               echo
@@ -470,13 +481,11 @@ jobs:
           fi
           note "apt-get install 完成"
 
-          # ---- 6) 清缓存，/var/lib/dpkg 原样保留 ----
           sudo chroot "$R" $CH apt-get clean >>"$LOG" 2>&1 || true
           sudo rm -rf "$R/var/lib/apt/lists/"* "$R/opt/caihong"
           sudo umount -lf "$R/proc" 2>/dev/null || true
           sudo umount -lf "$R/dev/pts" 2>/dev/null || true
 
-          # 恢复 resolv.conf 软链（与清理阶段保持一致）
           sudo rm -f "$R/etc/resolv.conf"
           sudo ln -sfn ../run/systemd/resolve/stub-resolv.conf "$R/etc/resolv.conf"
 
