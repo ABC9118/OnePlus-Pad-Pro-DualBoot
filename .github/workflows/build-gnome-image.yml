@@ -44,6 +44,8 @@ jobs:
           fetch-depth: 0
 
       - name: 环境与报告头
+        env:
+          STACK_STANDARD: ${{ inputs.stack_standard }}
         run: |
           set -uo pipefail
           {
@@ -56,13 +58,11 @@ jobs:
             echo
             echo '## 叠层方案'
             echo '```'
-            echo "base   : casper/minimal.squashfs"
-            echo "locale : casper/minimal.zh.squashfs"
+            echo "base    : casper/minimal.squashfs"
+            echo "locale  : casper/minimal.zh.squashfs"
             echo "standard: ${STACK_STANDARD}"
             echo '```'
           } > "$REPORT"
-        env:
-          STACK_STANDARD: ${{ inputs.stack_standard }}
 
       - name: 安装工具
         run: |
@@ -124,54 +124,93 @@ jobs:
         env:
           NAME: ${{ steps.iso.outputs.name }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           sudo mkdir -p /mnt/iso
-          sudo mount -o loop,ro "$RUNNER_TEMP/iso/$NAME" /mnt/iso
-          sudo ls -1 /mnt/iso/casper | grep -c squashfs | xargs -I{} echo "casper squashfs 层数: {}" | tee -a "$REPORT"
+          sudo mount -o loop,ro "$RUNNER_TEMP/iso/$NAME" /mnt/iso || { echo '::error::mount ISO 失败'; exit 1; }
+          ls -lh /mnt/iso/casper/minimal.squashfs /mnt/iso/casper/minimal.zh.squashfs
+          {
+            echo
+            echo '## 挂载'
+            echo '```'
+            echo "casper squashfs 层数: $(ls -1 /mnt/iso/casper | grep -c 'squashfs$')"
+            ls -lh /mnt/iso/casper/minimal.squashfs /mnt/iso/casper/minimal.zh.squashfs
+            echo '```'
+          } >> "$REPORT"
 
       - name: 解底包并叠中文层
         env:
           STACK_STANDARD: ${{ inputs.stack_standard }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           ROOTFS="$RUNNER_TEMP/rootfs"
           LAYER="$RUNNER_TEMP/layer"
-          rm -rf "$ROOTFS" "$LAYER"
+          LOG1="$RUNNER_TEMP/unsq1.log"
           M=/mnt/iso/casper
+          rm -rf "$ROOTFS" "$LAYER"
 
-          echo "::group::unsquashfs minimal.squashfs"
-          sudo unsquashfs -no-progress -d "$ROOTFS" "$M/minimal.squashfs" > "$RUNNER_TEMP/unsq1.log" 2>&1 || { tail -30 "$RUNNER_TEMP/unsq1.log"; exit 1; }
-          tail -6 "$RUNNER_TEMP/unsq1.log"
+          {
+            echo
+            echo '## 解压前'
+            echo '```'
+            df -h / | sed -n '1,2p'
+            df -i / | sed -n '1,2p'
+            echo '```'
+          } >> "$REPORT"
+
+          unsquashfs -s "$M/minimal.squashfs" > "$RUNNER_TEMP/sb.log" 2>&1 || true
+          { echo; echo '## squashfs superblock'; echo '```'; head -14 "$RUNNER_TEMP/sb.log"; echo '```'; } >> "$REPORT"
+
+          FLAGS=""
+          if unsquashfs -help 2>&1 | grep -q -- '-no-progress'; then FLAGS="-no-progress"; fi
+          echo "unsquashfs flags: [$FLAGS]"
+
+          if ! sudo unsquashfs $FLAGS -processors "$(nproc)" -d "$ROOTFS" "$M/minimal.squashfs" > "$LOG1" 2>&1; then
+            echo '::error::unsquashfs minimal.squashfs 失败'
+            { echo; echo '## 解压失败日志（minimal.squashfs）'; echo '```'; tail -40 "$LOG1"; echo '```'; } >> "$REPORT"
+            exit 1
+          fi
+          tail -6 "$LOG1"
+          echo "::group::底包已解"
+          sudo du -sh "$ROOTFS"
           echo "::endgroup::"
 
           if [ -f "$M/minimal.zh.squashfs" ]; then
-            echo "::group::unsquashfs minimal.zh.squashfs"
-            sudo unsquashfs -no-progress -d "$LAYER/zh" "$M/minimal.zh.squashfs" > "$RUNNER_TEMP/unsq2.log" 2>&1 || { tail -30 "$RUNNER_TEMP/unsq2.log"; exit 1; }
-            tail -4 "$RUNNER_TEMP/unsq2.log"
-            sudo rsync -aHAX --numeric-ids "$LAYER/zh/" "$ROOTFS/"
-            echo "中文层已叠"
-            echo "::endgroup::"
+            if sudo unsquashfs $FLAGS -processors "$(nproc)" -d "$LAYER/zh" "$M/minimal.zh.squashfs" > "$RUNNER_TEMP/unsq2.log" 2>&1; then
+              sudo rsync -aHAX --numeric-ids "$LAYER/zh/" "$ROOTFS/"
+              echo "中文层已叠"
+            else
+              echo '::warning::中文层解压失败，已跳过'
+              { echo; echo '## 中文层失败日志'; echo '```'; tail -20 "$RUNNER_TEMP/unsq2.log"; echo '```'; } >> "$REPORT"
+            fi
           else
-            echo "::warning::minimal.zh.squashfs 不存在，跳过中文层"
+            echo '::warning::minimal.zh.squashfs 不存在，跳过中文层'
           fi
 
-          if [ "$STACK_STANDARD" = "true" ]; then
-            echo "::group::unsquashfs minimal.standard.squashfs"
-            sudo unsquashfs -no-progress -d "$LAYER/std" "$M/minimal.standard.squashfs" > "$RUNNER_TEMP/unsq3.log" 2>&1 || { tail -30 "$RUNNER_TEMP/unsq3.log"; exit 1; }
-            sudo rsync -aHAX --numeric-ids "$LAYER/std/" "$ROOTFS/"
-            echo "standard 层已叠"
-            echo "::endgroup::"
+          if [ "$STACK_STANDARD" = "true" ] && [ -f "$M/minimal.standard.squashfs" ]; then
+            if sudo unsquashfs $FLAGS -processors "$(nproc)" -d "$LAYER/std" "$M/minimal.standard.squashfs" > "$RUNNER_TEMP/unsq3.log" 2>&1; then
+              sudo rsync -aHAX --numeric-ids "$LAYER/std/" "$ROOTFS/"
+              echo "standard 层已叠"
+            else
+              echo '::warning::standard 层解压失败，已跳过'
+            fi
           fi
 
-          sudo du -sh "$ROOTFS" | tee -a "$REPORT"
-          df -h / | sed -n '1,2p' | tee -a "$REPORT"
+          {
+            echo
+            echo '## 解压后'
+            echo '```'
+            echo "rootfs: $(sudo du -sh "$ROOTFS" | cut -f1)"
+            df -h / | sed -n '1,2p'
+            df -i / | sed -n '1,2p'
+            echo '```'
+          } >> "$REPORT"
 
       - name: 立刻卸载并删除 ISO 与 squashfs
         run: |
           set -uo pipefail
           sudo umount -lf /mnt/iso || true
           rm -rf "$RUNNER_TEMP/iso" "$RUNNER_TEMP/layer" || true
-          df -h / | sed -n '1,2p' | tee -a "$REPORT"
+          df -h / | sed -n '1,2p'
 
       - name: 清理 live 残留
         run: |
@@ -228,7 +267,7 @@ jobs:
             sudo ln -sfn /usr/lib/systemd/system/graphical.target "$R/etc/systemd/system/default.target"
             note "systemctl --root 失败，用软链兜底"
           }
-          sudo systemctl --root="$R" enable gdm3.service 2>>"$LOG" || note "enable gdm3 失败（稍后断言会报）"
+          sudo systemctl --root="$R" enable gdm3.service 2>>"$LOG" || note "enable gdm3 失败（断言会报）"
 
           { echo; echo '## 清理日志'; echo '```'; cat "$LOG"; echo '```'; } >> "$REPORT"
 
@@ -268,7 +307,7 @@ jobs:
             echo "gnome-shell: $(ls -l $R/usr/bin/gnome-shell 2>/dev/null || echo MISSING)"
             echo "gdm3:        $(ls -l $R/usr/sbin/gdm3 $R/usr/bin/gdm3 2>/dev/null | head -1 || echo MISSING)"
             echo "dpkg 包数:   $(grep -c '^Package:' $R/var/lib/dpkg/status 2>/dev/null || echo 0)"
-            echo "rootfs 体积: $(sudo du -sh $R | cut -f1)"
+            echo "rootfs 体积: $(sudo du -sh $R 2>/dev/null | cut -f1)"
             echo '```'
           } >> "$REPORT"
 
@@ -277,21 +316,22 @@ jobs:
 
       - name: 出 ext4
         run: |
-          set -euo pipefail
+          set -uo pipefail
           R="$RUNNER_TEMP/rootfs"
           RAW="$RUNNER_TEMP/rootfs.raw"
+          [ -d "$R" ] || { echo '::error::rootfs 不存在，跳过出镜像'; exit 1; }
           USED=$(sudo du -sx --block-size=1 "$R" | awk 'NR==1{print $1}')
           FREE=$(( USED * 25 / 100 ))
           [ "$FREE" -lt 2147483648 ] && FREE=2147483648
           BYTES=$(( (USED + FREE + 268435455) / 268435456 * 268435456 ))
           truncate -s "$BYTES" "$RAW"
-          mkfs.ext4 -q -F -L linux -m 0 -E lazy_itable_init=0,lazy_journal_init=0 "$RAW"
+          mkfs.ext4 -q -F -L linux -m 0 -E lazy_itable_init=0,lazy_journal_init=0 "$RAW" || { echo '::error::mkfs.ext4 失败'; exit 1; }
           sudo mkdir -p /mnt/img
-          sudo mount -o loop "$RAW" /mnt/img
-          sudo rsync -aHAX --numeric-ids "$R/" /mnt/img/
-          sync -f /mnt/img 2>/dev/null || sync
+          sudo mount -o loop "$RAW" /mnt/img || { echo '::error::mount raw 失败'; exit 1; }
+          sudo rsync -aHAX --numeric-ids "$R/" /mnt/img/ || { sudo umount /mnt/img; echo '::error::rsync 到 raw 失败'; exit 1; }
+          sync
           sudo umount /mnt/img
-          sudo e2fsck -fn "$RAW" > "$RUNNER_TEMP/fsck.log" 2>&1 || { tail -20 "$RUNNER_TEMP/fsck.log"; exit 1; }
+          sudo e2fsck -fn "$RAW" > "$RUNNER_TEMP/fsck.log" 2>&1 || { tail -20 "$RUNNER_TEMP/fsck.log"; echo '::error::e2fsck -fn 不通过'; exit 1; }
           LBL=$(sudo blkid -s LABEL -o value "$RAW")
           {
             echo
@@ -305,7 +345,7 @@ jobs:
             echo "sha256      : $(sha256sum "$RAW" | cut -d' ' -f1)"
             echo '```'
           } >> "$REPORT"
-          cat "$REPORT" | tail -20
+          tail -12 "$REPORT"
 
       - name: 报告入仓
         if: always()
