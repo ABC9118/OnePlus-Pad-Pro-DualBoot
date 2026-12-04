@@ -9,6 +9,8 @@
 #   caihong-ctl profile-get           # 读三档的自定义 cpu/gpu/boost 配置
 #   caihong-ctl profile-set <key> <cpu 0-100> <gpu 0-100> <boost 0|1>
 #   caihong-ctl profile-restore       # 按配置重新应用当前档（开机用）
+#   caihong-ctl stage boot|dtbo <镜像路径>   # 校验并移入 /bootstore
+#   caihong-ctl stage-status          # boot / dtbo 备份是否就绪
 #   caihong-ctl brightness <0-100>
 #   caihong-ctl rtc                   # 立即把系统时间写进 RTC
 #
@@ -18,6 +20,9 @@
 # 2) 三档的 cpu/gpu 百分比与 boost 存在 /etc/caihong/profiles.json,
 #    profile-set 既落盘又立即生效; 百分比相对 cpuinfo_max_freq,
 #    取 scaling_available_frequencies 里不超过该值的最高一档。
+# 3) stage 会校验 Android 文件头再落盘: boot 头 8 字节 "ANDROID!",
+#    dtbo 头 4 字节大端 d7b7ab1e。校验不过就不动 /bootstore，
+#    避免把 ColorOS 的 recovery/boot 镜像写进 boot_a。
 
 set -u
 
@@ -33,6 +38,7 @@ CPUFREQ=/sys/devices/system/cpu/cpufreq
 GPUFREQ=/sys/class/devfreq/3d00000.gpu
 BOOST=$CPUFREQ/boost
 CFG=/etc/caihong/profiles.json
+STORE=/bootstore
 DEFAULTS='{"power-saver":{"cpu":30,"gpu":50,"boost":0},"balanced":{"cpu":60,"gpu":80,"boost":0},"performance":{"cpu":100,"gpu":100,"boost":1}}'
 
 die() { echo "错误: $*" >&2; exit 1; }
@@ -246,6 +252,52 @@ PY
         set -- $cfgline
         apply_limits "$key" "${1:-60}" "${2:-80}" "${3:-0}"
         ;;
+    stage)
+        what="${2:-}"; src="${3:-}"
+        case "$what" in
+            boot) dst="$STORE/boot_android.img"; cap=$((256*1024*1024)); magic="ANDROID!" ;;
+            dtbo) dst="$STORE/dtbo_android.img"; cap=$((32*1024*1024)); magic="d7b7ab1e" ;;
+            *) die "用法: caihong-ctl stage boot|dtbo <镜像路径>" ;;
+        esac
+        [ -n "$src" ] || die "用法: caihong-ctl stage $what <镜像路径>"
+        [ -f "$src" ] || die "找不到 $src"
+        size=$(stat -c %s "$src" 2>/dev/null || echo 0)
+        [ "$size" -gt 0 ] || die "$src 是空文件"
+        [ "$size" -le "$cap" ] || die "$src 太大（${size} 字节，上限 ${cap}），是不是选错了？"
+
+        if [ "$what" = boot ]; then
+            head8=$(head -c 8 "$src" 2>/dev/null | tr -d '\000')
+            [ "$head8" = "ANDROID!" ] || die "不是 Android boot 镜像：文件头应为 ANDROID!，实际 [$head8]"
+        else
+            # dtbo 头 4 字节大端 0xd7b7ab1e
+            head4=$(od -An -tx1 -N4 "$src" | tr -d ' \n')
+            [ "$head4" = "$magic" ] || die "不是 dtbo 镜像：文件头应为 d7b7ab1e，实际 [$head4]"
+        fi
+
+        mkdir -p "$STORE" || die "建不了 $STORE（/bootstore 没挂载？）"
+        # 用户要的是“移动”，跨文件系统时 mv 内部就是 copy+unlink
+        mv -f "$src" "$dst" || die "写入 $dst 失败"
+        chmod 644 "$dst" 2>/dev/null || true
+        sync
+        echo "staged=$what size=$size dst=$dst"
+        ;;
+    stage-status)
+        if [ ! -d "$STORE" ]; then
+            echo "store=missing"
+            echo "boot=missing"
+            echo "dtbo=missing"
+            exit 0
+        fi
+        echo "store=ok"
+        for pair in "boot:$STORE/boot_android.img" "dtbo:$STORE/dtbo_android.img"; do
+            k=${pair%%:*}; f=${pair#*:}
+            if [ -s "$f" ]; then
+                echo "$k=ok $(stat -c %s "$f")"
+            else
+                echo "$k=missing"
+            fi
+        done
+        ;;
     brightness)
         v="${2:-}"
         case "$v" in
@@ -268,6 +320,6 @@ PY
         echo "rtc=$(read_file /sys/class/rtc/rtc0/time)"
         ;;
     *)
-        die "用法: $0 {status|bypass on|off|fast|limit <0-100>|profile <p>|profile-get|profile-set <p> <cpu> <gpu> <boost>|profile-restore|brightness <0-100>|rtc}"
+        die "用法: $0 {status|bypass on|off|fast|limit <0-100>|profile <p>|profile-get|profile-set <p> <cpu> <gpu> <boost>|profile-restore|stage boot|dtbo <file>|stage-status|brightness <0-100>|rtc}"
         ;;
 esac
