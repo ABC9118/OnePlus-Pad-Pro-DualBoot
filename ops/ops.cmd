@@ -1,3 +1,3 @@
-build
-v0.20261204.8-2604
-apt-0.20261204.6
+dispatch
+build-gnome-image.yml
+scan_layers=true
