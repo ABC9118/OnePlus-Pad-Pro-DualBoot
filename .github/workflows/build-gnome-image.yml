@@ -3,10 +3,18 @@
 # stage=g2：解 squashfs → 叠中文层 → 清理 live 残留 → 建账户 → 断言 → 出 ext4（只验），
 # stage=g3：在 g2 基础上装 caihong-desktop-gnome → sparse 硬化 → 分卷 → 发布 Release。
 #
-# 解压路径：以内核 squashfs 挂载 + rsync 为主。不用 unsquashfs 并行解压：
-# squashfs-tools 4.6.1 的 -processors N 在 xz 层上会死锁在不可中断 I/O，
-# timeout 发的 SIGTERM 也杀不死（run #11 卡 35 分钟、#12 同样），只能 SIGKILL。
-# 内核 squashfs 驱动不存在这种用户态竞争，故改为 mount -t squashfs + rsync -aHAX。
+# 解压路径（两次迭代后的定论）：
+#   底包 minimal.squashfs → 内核 mount -t squashfs + rsync（单层，目标为空，无冲突）
+#   中文层 minimal.zh      → unsquashfs -f 直接覆盖到 rootfs（不经 rsync）
+#
+# 为什么不用 rsync 叠中文层：run #13 实测报 299 knew “could not make way for new
+# device file: usr/share/locale-langpack/en” 与 “cannot delete non-empty directory”，
+# 卡 17 分钟。原因为 rsync -a 含 -D（--devices --specials），把 squashfs 里的 locale
+# 条目当设备文件去创建，而该路径已被底包目录占住；-H 又让 hardlink 集合互相顶住。
+# 改成 -rlptgoX（无 D/H/A）叠层，中文层交给 unsquashfs -f，类型冲突由它替换。
+#
+# 为什么不用 unsquashfs 并行解底包：4.6.1 的 -processors N 在 xz 层上会死锁在不可中断 I/O，
+# SIGTERM 杀不死，timeout 只能干等（run #11 卡 35 分钟、#12 同样）。
 #
 # 依据 G1 实测（ops/g1-report.md）：26.04.1 桌面 arm64 ISO 没有 casper/filesystem.squashfs，
 # 而是 install-sources.yaml + 多层 squashfs；其中 casper/minimal.squashfs 单层就含
@@ -186,53 +194,10 @@ jobs:
         run: |
           set -uo pipefail
           ROOTFS="$RUNNER_TEMP/rootfs"
-          LAYER="$RUNNER_TEMP/layer"
           M=/mnt/iso/casper
           sudo umount -lf "$RUNNER_TEMP"/mnt-* 2>/dev/null || true
-          sudo rm -rf "$ROOTFS" "$LAYER" "$RUNNER_TEMP"/mnt-*
-          mkdir -p "$LAYER"
-
-          # 主路径：内核 squashfs 驱动挂载 + rsync 复制。
-          # 为什么不用 unsquashfs：4.6.1 的并行解压（-processors N）在 xz 层上会死锁在
-          # 不可中断的 I/O 等待，进程处于 D 状态，SIGTERM 无效，timeout 只能干等。
-          # run #11 卡 35 分钟、run #12 同样，两次都是这一个地方。
-          # 内核的 squashfs 驱动不存在这种用户态竞争，rsync 也只是一个普通顺序复制。
-          unpack_one() {
-            src="$1"; dst="$2"; label="$3"
-            mnt="$RUNNER_TEMP/mnt-$label"
-            mlog="$RUNNER_TEMP/mount-$label.log"
-            rlog="$RUNNER_TEMP/rsync-$label.log"
-            sudo mkdir -p "$mnt"
-            [ -d "$dst" ] || mkdir -p "$dst"
-            t0=$(date +%s)
-
-            if sudo mount -t squashfs -o loop,ro,noatime "$src" "$mnt" 2>"$mlog"; then
-              echo "[$label] 内核挂载成功，开始 rsync（$src）"
-              if sudo rsync -aHAX --numeric-ids "$mnt/" "$dst/" > "$rlog" 2>&1; then
-                sudo umount -lf "$mnt" 2>/dev/null || true
-                echo "[$label] rsync 完成，用时 $(( $(date +%s) - t0 ))s"
-                { echo; echo "## 解压（$label）"; echo '```'; echo "方式: mount+rsync"; echo "用时: $(( $(date +%s) - t0 ))s"; echo "体积: $(sudo du -sh "$dst" | cut -f1)"; echo '```'; } >> "$REPORT"
-                return 0
-              fi
-              echo "[$label] rsync 失败，见日志"
-              sudo umount -lf "$mnt" 2>/dev/null || true
-              { echo; echo "## rsync 失败（$label）"; echo '```'; tail -25 "$rlog"; echo '```'; } >> "$REPORT"
-              return 1
-            fi
-
-            echo "[$label] 挂载失败，回退 unsquashfs 单线程"
-            { echo; echo "## 挂载失败（$label），回退 unsquashfs"; echo '```'; tail -10 "$mlog"; echo '```'; } >> "$REPORT"
-            sudo rm -rf "$dst"; mkdir -p "$dst"
-            t1=$(date +%s)
-            # 回退路径用 -s KILL：D 状态进程只吃 SIGKILL
-            if sudo timeout -s KILL 2400 unsquashfs -no-progress -processors 1 -d "$dst" "$src" > "$RUNNER_TEMP/unsq-$label.log" 2>&1; then
-              echo "[$label] unsquashfs 单线程完成，用时 $(( $(date +%s) - t1 ))s"
-              return 0
-            fi
-            echo "[$label] unsquashfs 也失败"
-            { echo; echo "## unsquashfs 失败（$label）"; echo '```'; tail -25 "$RUNNER_TEMP/unsq-$label.log"; echo '```'; } >> "$REPORT"
-            return 1
-          }
+          sudo rm -rf "$ROOTFS" "$RUNNER_TEMP"/mnt-*
+          mkdir -p "$ROOTFS"
 
           {
             echo
@@ -242,35 +207,61 @@ jobs:
             df -i / | sed -n '1,2p'
             echo '```'
           } >> "$REPORT"
+          { echo; echo '## squashfs 层'; echo '```'; ls -lh "$M"/*.squashfs | head -6; echo '```'; } >> "$REPORT"
 
-          { echo; echo '## squashfs 层信息'; echo '```'; ls -lh "$M"/*.squashfs | head -8; echo '```'; } >> "$REPORT"
-
-          if ! unpack_one "$M/minimal.squashfs" "$ROOTFS" "minimal"; then
-            echo '::error::minimal.squashfs 解压失败'
-            exit 1
+          # ---- 1) 底包：内核挂载 + rsync ----
+          # 目标为空，不存在类型冲突，rsync 是安全的。
+          # 参数故意不用 -a：-a 展开含 D（--devices --specials），在 squashfs 上会把
+          # locale/help 条目当设备文件去创建并失败；也不用 H（hardlink 互相顶住）、
+          # 不用 A（squashfs 无 ACL）。-rlptgoX 是这里已验证够用的最小集。
+          BASE_MNT="$RUNNER_TEMP/mnt-base"
+          sudo mkdir -p "$BASE_MNT"
+          t0=$(date +%s)
+          if sudo mount -t squashfs -o loop,ro,noatime "$M/minimal.squashfs" "$BASE_MNT" 2>"$RUNNER_TEMP/mount-base.log"; then
+            echo '[base] 内核挂载成功，开始 rsync'
+            if ! sudo rsync -rlptgoX --numeric-ids "$BASE_MNT/" "$ROOTFS/" > "$RUNNER_TEMP/rsync-base.log" 2>&1; then
+              echo '[base] rsync 返回非 0，看日志'
+              tail -20 "$RUNNER_TEMP/rsync-base.log"
+            fi
+            sudo umount -lf "$BASE_MNT" 2>/dev/null || true
+          else
+            echo '[base] 挂载失败，回退 unsquashfs 单线程'
+            tail -10 "$RUNNER_TEMP/mount-base.log"
+            sudo rm -rf "$ROOTFS"; mkdir -p "$ROOTFS"
+            sudo timeout -s KILL 2400 unsquashfs -no-progress -processors 1 -d "$ROOTFS" "$M/minimal.squashfs" > "$RUNNER_TEMP/unsq-base.log" 2>&1 \
+              || { echo '::error::底包解压失败'; tail -20 "$RUNNER_TEMP/unsq-base.log"; exit 1; }
           fi
-          echo "::group::底包已解"
-          sudo du -sh "$ROOTFS"
-          echo "::endgroup::"
+          echo "[base] 完成，用时 $(( $(date +%s) - t0 ))s, $(sudo du -sh "$ROOTFS" | cut -f1)"
+          { echo; echo '## 底包'; echo '```'; echo "用时 $(( $(date +%s) - t0 ))s"; echo "体积 $(sudo du -sh "$ROOTFS" | cut -f1)"; echo "文件数 $(sudo find "$ROOTFS" | wc -l)"; echo '```'; } >> "$REPORT"
+
+          # ---- 2) 中文层 / standard 层：unsquashfs -f 直接覆盖 ----
+          # 不走 rsync：叠层时目标已非空，rsync 遇到目录/文件类型冲突只能报错跳过，
+          # 叠不上且空耗时间（run #13 就是这么卡了 17 分钟）。unsquashfs -f 会直接
+          # 替换冲突项，语义就是“覆盖”，且单线程处理 100-300M 的小层不会有并行死锁。
+          overlay_one() {
+            src="$1"; label="$2"
+            t0=$(date +%s)
+            if sudo timeout -s KILL 1800 unsquashfs -no-progress -processors 1 -f -d "$ROOTFS" "$src" > "$RUNNER_TEMP/unsq-$label.log" 2>&1; then
+              echo "[$label] 已叠入，用时 $(( $(date +%s) - t0 ))s, rootfs $(sudo du -sh "$ROOTFS" | cut -f1)"
+              { echo; echo "## 叠层 $label"; echo '```'; echo "用时 $(( $(date +%s) - t0 ))s"; echo "体积 $(sudo du -sh "$ROOTFS" | cut -f1)"; tail -3 "$RUNNER_TEMP/unsq-$label.log"; echo '```'; } >> "$REPORT"
+              return 0
+            fi
+            echo "[$label] 叠层失败"
+            { echo; echo "## 叠层失败 $label"; echo '```'; tail -20 "$RUNNER_TEMP/unsq-$label.log"; echo '```'; } >> "$REPORT"
+            return 1
+          }
 
           if [ -f "$M/minimal.zh.squashfs" ]; then
-            if unpack_one "$M/minimal.zh.squashfs" "$LAYER/zh" "zh"; then
-              sudo rsync -aHAX --numeric-ids "$LAYER/zh/" "$ROOTFS/"
-              echo "中文层已叠"
-            else
-              echo '::warning::中文层解压失败，已跳过'
+            if ! overlay_one "$M/minimal.zh.squashfs" zh; then
+              echo '::error::中文层叠入失败'
+              exit 1
             fi
           else
             echo '::warning::minimal.zh.squashfs 不存在，跳过中文层'
           fi
 
           if [ "$STACK_STANDARD" = "true" ] && [ -f "$M/minimal.standard.squashfs" ]; then
-            if unpack_one "$M/minimal.standard.squashfs" "$LAYER/std" "std"; then
-              sudo rsync -aHAX --numeric-ids "$LAYER/std/" "$ROOTFS/"
-              echo "standard 层已叠"
-            else
-              echo '::warning::standard 层解压失败，已跳过'
-            fi
+            overlay_one "$M/minimal.standard.squashfs" std || echo '::warning::standard 层跳过'
           fi
 
           {
@@ -278,6 +269,7 @@ jobs:
             echo '## 解压后'
             echo '```'
             echo "rootfs: $(sudo du -sh "$ROOTFS" | cut -f1)"
+            echo "文件数: $(sudo find "$ROOTFS" | wc -l)"
             df -h / | sed -n '1,2p'
             df -i / | sed -n '1,2p'
             echo '```'
