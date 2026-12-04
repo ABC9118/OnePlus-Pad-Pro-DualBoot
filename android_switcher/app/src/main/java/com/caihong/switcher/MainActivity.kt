@@ -4,8 +4,10 @@ import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -18,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.caihong.switcher.data.DeviceStatsReader
+import com.caihong.switcher.data.Formatters
 import com.caihong.switcher.data.SlotId
 import com.caihong.switcher.data.SlotManager
 import com.caihong.switcher.data.SwitchOutcome
@@ -82,11 +85,45 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                val pickImageLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument(),
+                ) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    scope.launch {
+                        uiState = uiState.copy(isSwitching = true, bannerMessage = null)
+                        val result = slotManager.importLinuxImage(uri)
+                        uiState = if (result.isSuccess) {
+                            uiState.copy(
+                                isSwitching = false,
+                                bannerMessage = "已导入 Linux boot 镜像（" +
+                                    Formatters.formatBytes(result.getOrNull()) + "），可以点下方按钮写入 boot_a 了",
+                                bannerIsError = false,
+                            )
+                        } else {
+                            uiState.copy(
+                                isSwitching = false,
+                                bannerMessage = "导入失败：" + (result.exceptionOrNull()?.message ?: "未知错误"),
+                                bannerIsError = true,
+                            )
+                        }
+                        refreshAll()
+                    }
+                }
+
                 var hasStartedOnce by remember { mutableStateOf(false) }
+                // 首次启动且 /sdcard/caihong/boot_linux.img 不存在时，自动弹一次文件选择器。
+                // 不在 UI 上加按钮，是为了不动 50KB 的 SwitcherScreen。
+                var autoPickAttempted by remember { mutableStateOf(false) }
 
                 LaunchedEffect(Unit) {
                     refreshAll()
                     hasStartedOnce = true
+                    if (!autoPickAttempted) {
+                        autoPickAttempted = true
+                        if (uiState.bootState.rootAvailable && !uiState.bootState.linuxImageReady) {
+                            pickImageLauncher.launch(arrayOf("*/*"))
+                        }
+                    }
                     while (true) {
                         delay(2500L)
                         uiState = uiState.copy(
@@ -125,6 +162,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                     refreshAll()
                                 }
+
                                 is SwitchOutcome.Failure -> {
                                     uiState = uiState.copy(
                                         isSwitching = false,
