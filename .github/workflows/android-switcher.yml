@@ -9,6 +9,7 @@ on:
         default: ""
   push:
     branches:
+      - feat/deb-packaging
       - feat/resolute-plasma6
     paths:
       - "android_switcher/**"
@@ -59,11 +60,9 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      # 内置写入器：有的 ROM（本机 ColorOS repack）根本没打包 bootctrl HAL，
-      # 系统 bootctl 会报 "Error getting bootctrl v1.0 module"，只能自己写 GPT 的
-      # A/B attribute（同一份 cpp 源码，链接期 --wrap 掉 xbl boot LUN 切换）。
-      # 用 aarch64 交叉 gcc 编成静态可执行文件，按 jniLibs 的规矩改名 lib*.so：
-      # useLegacyPackaging=true 会把它解到 nativeLibraryDir，su 起来跑正好。
+      # 内置写入器：有的 ROM（本机 ColorOS repack）根本没打包 bootctrl HAL。
+      # 当前 App 已改成 boot 槽互换，不再调用它，但保留编译与打包，
+      # 后续若要回退到 A/B 方案可直接用。
       - name: Build built-in slot writer (libcaihong_slotctl.so)
         working-directory: android_switcher
         run: |
@@ -100,9 +99,7 @@ jobs:
           test -n "$APK"
           echo "built: $APK"
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libqbootctl.so' \
-            || { echo 'APK 里没有 libqbootctl.so，切换器无法工作'; exit 1; }
-          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libcaihong_slotctl.so' \
-            || { echo 'APK 里没有 libcaihong_slotctl.so，HAL 缺失时无法切槽'; exit 1; }
+            || { echo 'APK 里没有 libqbootctl.so'; exit 1; }
           SHA=$(git rev-parse --short HEAD)
           OUT="CaihongSwitcher-${SHA}.apk"
           cp "$APK" "$OUT"
