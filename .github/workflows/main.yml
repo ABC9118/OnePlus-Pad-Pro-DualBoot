@@ -475,19 +475,32 @@ jobs:
             # KDE 镜像排除整个 GNOME 侧：caihong-gnome（与 caihong-kde Conflicts）
             # 和 caihong-desktop-gnome 元包；build_rootfs.sh 安装时已按同样规则过滤。
             NON_KDE_RE='^(caihong-gnome|caihong-desktop-gnome)$'
+            # 宿主 /dev/null 若被改坏，后面所有 >/dev/null 都会 Permission denied，
+            # 校验会把「重定向失败」当成「包没装上」（#38）。先修回 char 1:3 / 666 再校验。
+            if [ ! -c /dev/null ] || [ ! -w /dev/null ]; then
+              sudo rm -f /dev/null
+              sudo mknod -m 666 /dev/null c 1 3
+            fi
+            # 逐个包比对真实状态串。dpkg -s 只看退出码会漏判 unpacked / half-configured，
+            # 而且这里不能再往 /dev/null 写，否则重定向失败会污染结论。
             MISSING=""
+            WANT=0
             for d in "$PWD"/dist/*.deb; do
               n="$(dpkg-deb -f "$d" Package)"
               echo "$n" | grep -qE "$NON_KDE_RE" && continue
-              sudo chroot /var/cache/ubuntu_kde_build dpkg -s "$n" >/dev/null 2>&1 \
-                || MISSING="$MISSING $n"
+              WANT=$((WANT + 1))
+              st="$(sudo chroot /var/cache/ubuntu_kde_build \
+                     dpkg-query -W -f='${Status}' "$n" 2>&1 || true)"
+              [ "$st" = "install ok installed" ] || MISSING="$MISSING ${n}(${st:-无记录})"
             done
-            WANT=$(for d in "$PWD"/dist/*.deb; do dpkg-deb -f "$d" Package; done | grep -vE "$NON_KDE_RE" | wc -l)
-            INST="$(sudo chroot /var/cache/ubuntu_kde_build dpkg -l 2>/dev/null | grep -c '^ii  caihong' || true)"
+            INST="$(sudo chroot /var/cache/ubuntu_kde_build \
+                     dpkg-query -W -f='${Package} ${Status}\n' 2>&1 \
+                     | grep -c '^caihong-.* install ok installed$' || true)"
             echo "已装 caihong 包 $INST 个（本桌面应有 $WANT 个，另 GNOME 侧包不装）"
             if [ -n "$MISSING" ]; then
               echo "::error::以下 caihong 包没装上:$MISSING"
-              sudo chroot /var/cache/ubuntu_kde_build dpkg -l | grep caihong || true
+              sudo chroot /var/cache/ubuntu_kde_build dpkg-query -W -f='${Package} ${Status}\n' \
+                | grep caihong || true
               exit 1
             fi
             echo "KVER=$KVER" >> "$GITHUB_ENV"
@@ -698,3 +711,4 @@ jobs:
             deploy/rootfs/RELEASE_NOTES.md
           compression-level: 0
           retention-days: 7
+#（注：内容由AI生成）
