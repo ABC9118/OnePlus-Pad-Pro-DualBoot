@@ -1,0 +1,23 @@
+# run 47320234946 2026-12-04T10:58:38Z lines=21
+
+run	Commit result	﻿2026-12-04T10:54:17.7741185Z ##[group]Run set -euo pipefail
+run	Commit result	2026-12-04T10:54:17.7742418Z ^[[36;1mset -euo pipefail^[[0m
+run	Commit result	2026-12-04T10:54:17.7743321Z ^[[36;1mgit config user.name "caihong-bot"^[[0m
+run	Commit result	2026-12-04T10:54:17.7744522Z ^[[36;1mgit config user.email "bot@users.noreply.github.com"^[[0m
+run	Commit result	2026-12-04T10:54:17.7745677Z ^[[36;1mgit add -A^[[0m
+run	Commit result	2026-12-04T10:54:17.7746451Z ^[[36;1mif git diff --cached --quiet; then^[[0m
+run	Commit result	2026-12-04T10:54:17.7747460Z ^[[36;1m  echo "没有变化"^[[0m
+run	Commit result	2026-12-04T10:54:17.7748216Z ^[[36;1m  exit 0^[[0m
+run	Commit result	2026-12-04T10:54:17.7748968Z ^[[36;1mfi^[[0m
+run	Commit result	2026-12-04T10:54:17.7749711Z ^[[36;1mgit commit -m "ops: patch -"^[[0m
+run	Commit result	2026-12-04T10:54:17.7750643Z ^[[36;1mgit pull --rebase --autostash^[[0m
+run	Commit result	2026-12-04T10:54:17.7751765Z ^[[36;1mgit push^[[0m
+run	Commit result	2026-12-04T10:54:17.7783009Z shell: /usr/bin/bash -e {0}
+run	Commit result	2026-12-04T10:54:17.7784337Z ##[endgroup]
+run	Commit result	2026-12-04T10:54:17.8349924Z [feat/deb-packaging 0a864cd] ops: patch -
+run	Commit result	2026-12-04T10:54:17.8351352Z  2 files changed, 26 insertions(+), 2 deletions(-)
+run	Commit result	2026-12-04T10:54:18.2321782Z Current branch feat/deb-packaging is up to date.
+run	Commit result	2026-12-04T10:54:19.5179463Z To https://github.com/ABC9118/OnePlus-Pad-Pro-DualBoot
+run	Commit result	2026-12-04T10:54:19.5180872Z  ! [remote rejected] feat/deb-packaging -> feat/deb-packaging (refusing to allow a GitHub App to create or update workflow `.github/workflows/main.yml` without `workflows` permission)
+run	Commit result	2026-12-04T10:54:19.5182047Z error: failed to push some refs to 'https://github.com/ABC9118/OnePlus-Pad-Pro-DualBoot'
+run	Commit result	2026-12-04T10:54:19.5205911Z ##[error]Process completed with exit code 1.
