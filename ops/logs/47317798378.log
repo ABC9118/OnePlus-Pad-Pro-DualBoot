@@ -1,0 +1,55 @@
+# run 47317798378 2026-12-04T10:52:34Z lines=53
+
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	﻿2026-12-04T10:44:39.2953042Z ##[group]Run set -euo pipefail
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2953428Z ^[[36;1mset -euo pipefail^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2953666Z ^[[36;1mSTAMP="$(date -u +%Y%m%d-%H%M%S)"^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2953940Z ^[[36;1mif [ "$GITHUB_REF_TYPE" = "tag" ]; then^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2954209Z ^[[36;1m  # 手打 tag 触发：完全尊重人的命名，不自动追加时间戳^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2954448Z ^[[36;1m  TAG="$GITHUB_REF_NAME"^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2954664Z ^[[36;1melse^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2954866Z ^[[36;1m  BASE="${INPUT_TAG:-v0.2.0-$VER_SLUG}"^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2955147Z ^[[36;1m  # 手填的 tag 若已自带 <8位日期>-<6位时间> 就原样用，否则补一个；^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2955462Z ^[[36;1m  # 不补时间戳的话同日重跑会命中同名 release，--clobber 直接把上一份产物覆盖掉^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2955741Z ^[[36;1m  case "$BASE" in^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2956067Z ^[[36;1m    *-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]) TAG="$BASE" ;;^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2956431Z ^[[36;1m    *) TAG="$BASE-$STAMP" ;;^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2956657Z ^[[36;1m  esac^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2956851Z ^[[36;1mfi^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2957099Z ^[[36;1m# 防呆：24.04 和 26.04 共用一个仓库，tag 不带版本号会互相覆盖 release^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2957372Z ^[[36;1mcase "$TAG" in^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2957572Z ^[[36;1m  *"$VER_SLUG"*) : ;;^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2958091Z ^[[36;1m  *) echo "::error::tag '$TAG' 必须包含 $VER_SLUG（版本 $UBUNTU_VER），避免与另一版本互相覆盖"; exit 1 ;;^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2958458Z ^[[36;1mesac^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2958646Z ^[[36;1mecho "发布 tag：$TAG（$UBUNTU_VER）"^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2958894Z ^[[36;1mshopt -s nullglob^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2959302Z ^[[36;1mASSETS=(deploy/rootfs/*.part-* deploy/boot/caihong-boot-linux.img deploy/rootfs/SHA256SUMS)^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2959784Z ^[[36;1mif gh release view "$TAG" >/dev/null 2>&1; then^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2960143Z ^[[36;1m  gh release upload "$TAG" "${ASSETS[@]}" --clobber^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2960423Z ^[[36;1melse^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2960629Z ^[[36;1m  gh release create "$TAG" "${ASSETS[@]}" \^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2961225Z ^[[36;1m    --title "$RELEASE_TITLE $TAG" \^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2961535Z ^[[36;1m    --notes-file deploy/rootfs/RELEASE_NOTES.md^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2961811Z ^[[36;1mfi^[[0m
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2980930Z shell: /usr/bin/bash -e {0}
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2981161Z env:
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2981440Z   PLATFORM_REPO: https://github.com/Osilvfe/caihong-linux-rootfs.git
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2981778Z   UBUNTU_VER: 26.04
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2981957Z   VER_SLUG: 2604
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2982133Z   DIST_SUITE: resolute
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2982333Z   BASE_DIR: releases/26.04/release
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2982572Z   ENTRY: scripts/p26/build_rootfs.sh
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2982818Z   PACK_ENTRY: scripts/pack_rootfs.sh
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2983067Z   RAW_IMG: /var/cache/ubuntu26_kde_raw.img
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2983366Z   SPARSE_IMG: caihong-ubuntu26-rootfs.ext4.sparse.img
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2983684Z   IMG_TITLE: Caihong Ubuntu 26.04 (KDE Plasma 6)
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2983962Z   RELEASE_TITLE: Caihong Ubuntu 26.04
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2984542Z   BASE_TARBALL: /home/runner/work/OnePlus-Pad-Pro-DualBoot/OnePlus-Pad-Pro-DualBoot/deploy/rootfs/ubuntu-base-26.04.1-base-arm64.tar.gz
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2985133Z   KVER: 7.3.0-g65fe223c56b8-dirty
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2988193Z   GH_TOKEN: ***
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2988392Z   INPUT_TAG: v0.20261204.6-2604
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.2988604Z ##[endgroup]
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.3036706Z 发布 tag：v0.20261204.6-2604-20261204-104439（26.04）
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.3040236Z /home/runner/work/_temp/c647e037-c146-4ce4-a6cd-e1ee80db982e.sh: line 23: /dev/null: Permission denied
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.3589544Z failed to run git: fatal: could not open '/dev/null' for reading and writing: Permission denied
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.3609957Z 
+Build Ubuntu KDE rootfs and publish	Publish GitHub release	2026-12-04T10:44:39.3618766Z ##[error]Process completed with exit code 1.
