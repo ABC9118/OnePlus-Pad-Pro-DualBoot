@@ -43,7 +43,33 @@ install -d -m 0755 "$ROOTFS/bootstore"
 # Prepare chroot mounts
 mount --bind /proc "$ROOTFS/proc"
 mount --bind /sys "$ROOTFS/sys"
-mount --bind /dev "$ROOTFS/dev"
+# 宿主 /dev 不再整棵 bind 进 chroot。caihong 包在 chroot 里安装/配置时会经由这个 bind
+# 改坏宿主的设备节点（表现为宿主 /dev/null 变成不可写），此后脚本里所有 >/dev/null、
+# 2>/dev/null 以及 workflow 的 dpkg 校验全部 Permission denied，校验结果被当成
+# 「包没装上」而误报。这里只造 chroot 需要的最小设备集，宿主 /dev 完全不参与。
+if mountpoint -q "$ROOTFS/dev" 2>/dev/null; then
+    umount -lf "$ROOTFS/dev" 2>/dev/null || true
+fi
+rm -rf "$ROOTFS/dev"
+install -d -m 0755 "$ROOTFS/dev" "$ROOTFS/dev/pts"
+install -d -m 1777 "$ROOTFS/dev/shm"
+while read -r _name _maj _min; do
+    [ -n "${_name:-}" ] || continue
+    mknod -m 666 "$ROOTFS/dev/$_name" c "$_maj" "$_min"
+done << 'DEVEOF'
+null 1 3
+zero 1 5
+full 1 7
+random 1 8
+urandom 1 9
+tty 5 0
+console 5 1
+ptmx 5 2
+DEVEOF
+ln -sfn /proc/self/fd "$ROOTFS/dev/fd"
+ln -sfn /proc/self/fd/0 "$ROOTFS/dev/stdin"
+ln -sfn /proc/self/fd/1 "$ROOTFS/dev/stdout"
+ln -sfn /proc/self/fd/2 "$ROOTFS/dev/stderr"
 mount --bind /dev/pts "$ROOTFS/dev/pts"
 
 cleanup() {
@@ -52,6 +78,12 @@ cleanup() {
     umount -lf "$ROOTFS/sys" 2>/dev/null || true
     umount -lf "$ROOTFS/proc" 2>/dev/null || true
     umount -lf "$IMG_MNT" 2>/dev/null || true
+    # 兜底：万一有环节把宿主的 /dev/null 改成非常规设备（类型或权限被改），
+    # 在这里修回 char 1:3 / 666，否则后续步骤所有 >/dev/null 都会 Permission denied。
+    if [ ! -c /dev/null ] || [ ! -w /dev/null ]; then
+        rm -f /dev/null
+        mknod -m 666 /dev/null c 1 3
+    fi
 }
 trap cleanup EXIT
 
@@ -866,19 +898,22 @@ chmod 0644 "$ROOTFS/usr/share/caihong/libcamera-build-info" "$ROOTFS/usr/share/c
 
 echo "[8/10] Running Pre-Pack Cleanups..."
 # Unmount chroot virtual filesystems before packing
-umount -lf "$ROOTFS/dev/pts"
-umount -lf "$ROOTFS/dev"
-umount -lf "$ROOTFS/sys"
-umount -lf "$ROOTFS/proc"
+# /dev 是本脚本自己造的设备节点，不是 mountpoint，umount 失败属正常，必须带 || true
+umount -lf "$ROOTFS/dev/pts" 2>/dev/null || true
+umount -lf "$ROOTFS/dev" 2>/dev/null || true
+umount -lf "$ROOTFS/sys" 2>/dev/null || true
+umount -lf "$ROOTFS/proc" 2>/dev/null || true
 
 # Ensure /run and /tmp are completely empty so tmpfs mounts cleanly at boot, and reset machine-id
 rm -rf "$ROOTFS/run/"* "$ROOTFS/tmp/"* "$ROOTFS/var/crash/"* 2>/dev/null || true
 : > "$ROOTFS/etc/machine-id"
 
-# /dev 已 umount，确保镜像里的 /dev/null 是 666
-if [ -e "$ROOTFS/dev/null" ]; then
-    chmod 666 "$ROOTFS/dev/null" 2>/dev/null || true
+# 确认镜像里的 /dev/null 是 char 1:3 且可写（容器内 mknod 受限时这里兜底）
+if [ ! -c "$ROOTFS/dev/null" ]; then
+    rm -f "$ROOTFS/dev/null"
+    mknod -m 666 "$ROOTFS/dev/null" c 1 3 || true
 fi
+chmod 666 "$ROOTFS/dev/null" 2>/dev/null || true
 
 echo "[9/10] Packing ext4 Raw Image and Metadata-Hardened Sparse Image..."
 rm -f "$RAW_IMG" "$SPARSE_IMG"
@@ -955,3 +990,4 @@ sync
 
 echo "[10/10] Build Complete!"
 ls -lh "$RAW_IMG" "$SPARSE_IMG"
+#（注：内容由AI生成）
