@@ -565,7 +565,7 @@ LANG=zh_CN.UTF-8
 [Translations]
 LANGUAGE=zh_CN:zh
 EOF
-chmod 0644 "$UBU_CONFIG/environment.d/10-fcitx5.conf" "$UBU_CONFIG/plasma-workspace/env/fcitxx5.sh" 2>/dev/null || chmod 0644 "$UBU_CONFIG/environment.d/10-fcitx5.conf" "$UBU_CONFIG/plasma-workspace/env/fcitx5.sh"
+chmod 0644 "$UBU_CONFIG/environment.d/10-fcitx5.conf" "$UBU_CONFIG/plasma-workspace/env/fcitx5.sh"
 
 for flags_file in chrome-flags.conf code-flags.conf electron-flags.conf antigravity-flags.conf; do
     cat << 'EOF' > "$UBU_CONFIG/$flags_file"
