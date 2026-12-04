@@ -1,5 +1,21 @@
-# ABC9118/OnePlus-Pad-Pro-DualBoot run 47325797641 2026-12-04T11:39:51Z lines=30
+# ABC9118/OnePlus-Pad-Pro-DualBoot run 47325797641 2026-12-04T11:41:34Z
 
+## run 概况
+name=build-gnome-image status=completed conclusion=failure event=workflow_dispatch head=0b847dbb
+
+## 每个 step 的结论（失败定位用这个）
+JOB G1 只读勘察 -> failure
+  1. Set up job => success
+  2. 环境与磁盘 => success
+  3. 安装 squashfs-tools => success
+  4. 解析 ISO 地址并取官方 sha256 => success
+  5. 下载并校验 ISO => success
+  6. 挂载并打印 install-sources.yaml => success
+  7. 逐层扫描关键文件 => failure
+  8. 卸载并清理 => success
+  9. Complete job => success
+
+## 失败 step 日志
 G1 只读勘察	逐层扫描关键文件	﻿2026-12-04T11:31:15.7387967Z ##[group]Run set -euo pipefail
 G1 只读勘察	逐层扫描关键文件	2026-12-04T11:31:15.7388535Z ^[[36;1mset -euo pipefail^[[0m
 G1 只读勘察	逐层扫描关键文件	2026-12-04T11:31:15.7389110Z ^[[36;1mM=/mnt/iso/casper^[[0m
