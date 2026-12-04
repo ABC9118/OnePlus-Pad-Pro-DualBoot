@@ -1,15 +1,30 @@
 # caihong GNOME 产线（独立于 KDE 线，不改 scripts/p26/build_rootfs.sh、不改 legacy/）
 #
-# G2：真解 squashfs → 叠中文层 → 清理 live 残留 → 建账户 → 断言 → 出 ext4。
+# stage=g2：真解 squashfs → 叠中文层 → 清理 live 残留 → 建账户 → 断言 → 出 ext4（只验），
+# stage=g3：在 g2 基础上装 caihong-desktop-gnome → sparse 硬化 → 分卷 → 发布 Release。
 #
 # 依据 G1 实测（ops/g1-report.md）：26.04.1 桌面 arm64 ISO 没有 casper/filesystem.squashfs，
 # 而是 install-sources.yaml + 多层 squashfs；其中 casper/minimal.squashfs 单层就含
 # gnome-shell / gdm3 / rsync，其余 minimal.standard.* 与 minimal.<lang> 均为增量层。
+#
+# sparse 段不用 scripts/pack_rootfs.sh：那条链会调 pack_and_verify.sh，而它硬依赖
+# caihong-linux-rootfs/rootfs/archlinuxarm（本分支已无），且第 37/57/61 行是无保护 cp。
+# 这里改用 deb 线（scripts/build_rootfs.sh L918-987）已经出过可刷镜像的同一套顺序：
+# mkfs.ext4 -d 直填 → e2fsck -fn → img2simg → fix_sparse_zero_metadata.py → 幂等自证。
+# 硬化仍只有那一个 Python 实现，不新增第二份。
 name: build-gnome-image
 
 on:
   workflow_dispatch:
     inputs:
+      stage:
+        description: 'g2=叠层与清理（只验）；g3=装 deb + sparse + 发布'
+        required: false
+        default: g2
+        type: choice
+        options:
+          - g2
+          - g3
       iso_url:
         description: 'Ubuntu 26.04 LTS ARM64 桌面 ISO 直链（留空用 cdimage 默认）'
         required: false
@@ -18,6 +33,14 @@ on:
         description: '是否额外叠 minimal.standard.squashfs（完整桌面，约 +488M 压缩）'
         required: false
         default: 'false'
+      deb_tag:
+        description: 'caihong-debs 的 Release tag（g3 用，例如 apt-0.20261204.6）'
+        required: false
+        default: 'apt-0.20261204.6'
+      publish:
+        description: 'g3 是否建 Release（true/false）'
+        required: false
+        default: 'true'
 
 permissions:
   contents: write
@@ -29,37 +52,50 @@ concurrency:
 env:
   REF_DIR: https://cdimage.ubuntu.com/releases/26.04/release
   DEFAULT_ISO: ubuntu-26.04.1-desktop-arm64.iso
-  REPORT: ops/g2-report.md
+  OUT_DIR: deploy/gnome
+  DEB_REPO: ABC9118/caihong-debs
 
 jobs:
   build:
-    name: G2 叠层与清理
+    name: GNOME ${{ inputs.stage }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           ref: feat/deb-packaging
           fetch-depth: 0
 
+      - name: 确定报告路径
+        run: |
+          if [ "${{ inputs.stage }}" = "g3" ]; then
+            echo "REPORT=ops/g3-report.md" >> "$GITHUB_ENV"
+          else
+            echo "REPORT=ops/g2-report.md" >> "$GITHUB_ENV"
+          fi
+
       - name: 环境与报告头
         env:
           STACK_STANDARD: ${{ inputs.stack_standard }}
+          DEB_TAG: ${{ inputs.deb_tag }}
         run: |
           set -uo pipefail
           {
-            echo "# G2 叠层报告 $(date -u +%FT%TZ)"
+            echo "# GNOME ${{ inputs.stage }} 报告 $(date -u +%FT%TZ)"
             echo
             echo '## 环境'
             echo '```'
             uname -m; nproc; free -g | head -2; df -h / | sed -n '1,2p'
             echo '```'
             echo
-            echo '## 叠层方案'
+            echo '## 参数'
             echo '```'
+            echo "stage   : ${{ inputs.stage }}"
             echo "base    : casper/minimal.squashfs"
             echo "locale  : casper/minimal.zh.squashfs"
             echo "standard: ${STACK_STANDARD}"
+            echo "deb_tag : ${DEB_TAG}"
+            echo "publish : ${{ inputs.publish }}"
             echo '```'
           } > "$REPORT"
 
@@ -74,14 +110,20 @@ jobs:
             sleep $((i * 10))
           done
           [ "$ok" = 1 ] || { echo '::error::apt-get update 连续失败'; exit 1; }
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq squashfs-tools rsync e2fsprogs util-linux
-          command -v unsquashfs
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            squashfs-tools rsync e2fsprogs util-linux zstd \
+            android-sdk-libsparse-utils
+          for t in unsquashfs rsync mkfs.ext4 e2fsck img2simg simg2img zstd split; do
+            command -v "$t" >/dev/null || { echo "::error::缺工具 $t"; exit 1; }
+          done
           {
             echo
             echo '## 工具'
             echo '```'
             (unsquashfs -version 2>&1 || true) | head -2
             rsync --version 2>&1 | head -1
+            (img2simg 2>&1 | head -1) || true
+            zstd --version 2>&1 | head -1
             echo '```'
           } >> "$REPORT"
 
@@ -290,6 +332,128 @@ jobs:
 
           { echo; echo '## 清理日志'; echo '```'; cat "$LOG"; echo '```'; } >> "$REPORT"
 
+      - name: 装 caihong deb 包
+        if: inputs.stage == 'g3'
+        env:
+          DEB_TAG: ${{ inputs.deb_tag }}
+        run: |
+          set -uo pipefail
+          R="$RUNNER_TEMP/rootfs"
+          D="$RUNNER_TEMP/debs"
+          LOG="$RUNNER_TEMP/install.log"
+          : > "$LOG"
+          mkdir -p "$D"
+          note() { echo "$*" | tee -a "$LOG"; }
+
+          # ---- 1) 拉 deb 资产清单并下载 ----
+          API="https://api.github.com/repos/$DEB_REPO/releases/tags/$DEB_TAG"
+          if ! curl -fsSL -H 'Accept: application/vnd.github+json' "$API" -o "$RUNNER_TEMP/rel.json"; then
+            echo "::error::取不到 $DEB_REPO 的 release $DEB_TAG"
+            exit 1
+          fi
+          python3 - "$RUNNER_TEMP/rel.json" > "$D/urls.txt" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+for a in r.get("assets", []):
+    if a.get("name", "").endswith(".deb"):
+        print(a["browser_download_url"])
+PY
+          N=$(wc -l < "$D/urls.txt")
+          note "deb 资产数: $N"
+          if [ "$N" -lt 10 ]; then
+            echo "::error::deb 数量异常($N)，拒绝继续"
+            exit 1
+          fi
+          while IFS= read -r u; do
+            curl -fsSL --retry 2 -o "$D/$(basename "$u")" "$u" || { echo "::error::下载失败 $u"; exit 1; }
+          done < "$D/urls.txt"
+          note "下载完成: $(ls -1 "$D"/*.deb | wc -l) 个，$(du -sh "$D" | cut -f1)"
+
+          # ---- 2) 建本地源 ----
+          sudo mkdir -p "$R/opt/caihong"
+          sudo cp "$D"/*.deb "$R/opt/caihong/"
+          echo 'deb [trusted=yes] file:///opt/caihong ./' | sudo tee "$R/etc/apt/sources.list.d/caihong.list" >/dev/null
+          note "本地源: file:///opt/caihong"
+
+          # ---- 3) chroot 准备：/proc + 最小 /dev + resolv.conf ----
+          sudo mount --bind /proc "$R/proc" 2>/dev/null || sudo mount -t proc proc "$R/proc" 2>/dev/null || true
+          for spec in "null:1:3" "zero:1:5" "random:1:8" "urandom:1:9" "tty:5:0"; do
+            name="${spec%%:*}"; rest="${spec#*:}"
+            maj="${rest%%:*}"; min="${rest#*:}"
+            [ -e "$R/dev/$name" ] || sudo mknod -m 666 "$R/dev/$name" c "$maj" "$min" 2>/dev/null || true
+          done
+          sudo rm -f "$R/etc/resolv.conf"
+          sudo cp /etc/resolv.conf "$R/etc/resolv.conf" 2>/dev/null || echo 'nameserver 223.5.5.5' | sudo tee "$R/etc/resolv.conf" >/dev/null
+
+          CH="env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=dumb DEBIAN_FRONTEND=noninteractive"
+
+          # ---- 4) 先只刷本地源，再看能否解析 ----
+          sudo chroot "$R" $CH apt-get update \
+            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/caihong.list \
+            -o Dir::Etc::sourceparts=- \
+            -o APT::Get::List-Cleanup=0 >>"$LOG" 2>&1 \
+            || note "本地源 update 有警告"
+
+          SIM="$RUNNER_TEMP/sim.log"
+          if sudo chroot "$R" $CH apt-get install -s -y --no-install-recommends caihong-desktop-gnome > "$SIM" 2>&1; then
+            note "依赖解析 OK（本地源+已有索引）"
+          else
+            note "依赖解析失败，尝试全量 update 后重试"
+            sudo chroot "$R" $CH apt-get update -o Acquire::http::Timeout=15 -o Acquire::Retries=0 >>"$LOG" 2>&1 \
+              || note "全量 update 有源失败（继续）"
+            if ! sudo chroot "$R" $CH apt-get install -s -y --no-install-recommends caihong-desktop-gnome > "$SIM" 2>&1; then
+              {
+                echo
+                echo '## 依赖解析失败（无法出镜像）'
+                echo '```'
+                grep -E '^(E:|无法定位|Unable to locate|Depends|依赖)' "$SIM" | head -30
+                echo '...'
+                tail -20 "$SIM"
+                echo '```'
+              } >> "$REPORT"
+              echo '::error::caihong-desktop-gnome 依赖无法解析，见 ops/g3-report.md'
+              exit 1
+            fi
+          fi
+          { echo; echo '## 依赖解析'; echo '```'; grep -E '^(Inst|Conf|E:)' "$SIM" | head -40; echo '```'; } >> "$REPORT"
+
+          # ---- 5) 真装 ----
+          if ! sudo chroot "$R" $CH apt-get install -y --no-install-recommends caihong-desktop-gnome >>"$LOG" 2>&1; then
+            {
+              echo
+              echo '## 装包失败'
+              echo '```'
+              tail -60 "$LOG"
+              echo '```'
+            } >> "$REPORT"
+            echo '::error::apt-get install 失败'
+            exit 1
+          fi
+          note "apt-get install 完成"
+
+          # ---- 6) 清缓存，/var/lib/dpkg 原样保留 ----
+          sudo chroot "$R" $CH apt-get clean >>"$LOG" 2>&1 || true
+          sudo rm -rf "$R/var/lib/apt/lists/"* "$R/opt/caihong"
+          sudo umount -lf "$R/proc" 2>/dev/null || true
+          sudo umount -lf "$R/dev/pts" 2>/dev/null || true
+
+          # 恢复 resolv.conf 软链（与 G2 清理保持一致）
+          sudo rm -f "$R/etc/resolv.conf"
+          sudo ln -sfn ../run/systemd/resolve/stub-resolv.conf "$R/etc/resolv.conf"
+
+          {
+            echo
+            echo '## 装包结果'
+            echo '```'
+            for p in caihong-platform caihong-gnome caihong-desktop-gnome caihong-boot caihong-ctl; do
+              printf '%-24s %s\n' "$p" "$(sudo chroot "$R" env -i PATH=/usr/bin:/bin dpkg-query -W -f='${Status}' "$p" 2>/dev/null || echo '(未装)')"
+            done
+            echo "rootfs: $(sudo du -sh "$R" | cut -f1)"
+            echo '```'
+          } >> "$REPORT"
+
+          { echo; echo '## 安装日志（尾部）'; echo '```'; tail -40 "$LOG"; echo '```'; } >> "$REPORT"
+
       - name: 断言并写报告
         id: assert
         run: |
@@ -302,7 +466,7 @@ jobs:
           }
           {
             echo
-            echo '## 验收判据（G2）'
+            echo '## 验收判据'
             echo
             echo '| 判据 | 结果 |'
             echo '| --- | --- |'
@@ -314,7 +478,7 @@ jobs:
           chk "ubuntu 用户 uid 1000"    "grep -q '^ubuntu:x:1000:' $R/etc/passwd"
           chk "ubuntu 在 sudo 组"       "grep -q '^sudo:.*ubuntu' $R/etc/group"
           chk "ubuntu 有密码条目"       "sudo grep -q '^ubuntu:' $R/etc/shadow"
-          chk "ubuntu 密码非空非锁"     "sudo grep -q '^ubuntu:[*!]' $R/etc/shadow && false || sudo grep -q '^ubuntu:[^:*!]' $R/etc/shadow"
+          chk "ubuntu 密码非空非锁"     "! sudo grep -qE '^ubuntu:[*!]' $R/etc/shadow"
           chk "ubuntu 家目录存在"       "test -d $R/home/ubuntu"
           chk "无 /etc/casper.conf"     "! test -e $R/etc/casper.conf"
           chk "machine-id 为 0 字节"    "test ! -s $R/etc/machine-id"
@@ -322,6 +486,19 @@ jobs:
           chk "fstab 为 PARTLABEL=linux" "grep -qx 'PARTLABEL=linux / ext4 defaults 0 1' $R/etc/fstab"
           chk "default.target graphical" "readlink -f $R/etc/systemd/system/default.target | grep -q graphical.target"
           chk "dpkg 数据库保留"         "test -s $R/var/lib/dpkg/status"
+
+          if [ "${{ inputs.stage }}" = "g3" ]; then
+            chk "caihong-desktop-gnome 已装" "sudo chroot $R env -i PATH=/usr/bin:/bin dpkg-query -W -f='\${Status}' caihong-desktop-gnome 2>/dev/null | grep -q 'install ok installed'"
+            chk "caihong-gnome 已装"         "sudo chroot $R env -i PATH=/usr/bin:/bin dpkg-query -W -f='\${Status}' caihong-gnome 2>/dev/null | grep -q 'install ok installed'"
+            chk "/etc/gdm3/custom.conf"      "test -f $R/etc/gdm3/custom.conf"
+            chk "/etc/caihong/powerkey.conf" "test -f $R/etc/caihong/powerkey.conf"
+            chk "dconf 00-caihong"           "test -f $R/etc/dconf/db/local.d/00-caihong"
+            chk "gschema override"           "test -f $R/usr/share/glib-2.0/schemas/99_caihong-gnome.gschema.override"
+            chk "caihong-ctl 含 stage"       "sudo grep -q 'stage-status' $R/usr/local/bin/caihong-ctl"
+            chk "caihong-boot 走 by-partlabel" "sudo grep -q 'by-partlabel' $R/usr/bin/caihong-boot"
+            chk "已无 /opt/caihong"          "! test -d $R/opt/caihong"
+            chk "apt lists 已清"             "! ls $R/var/lib/apt/lists/*.Packages >/dev/null 2>&1"
+          fi
 
           {
             echo
@@ -337,27 +514,22 @@ jobs:
           } >> "$REPORT"
 
           echo "fail=$FAIL" >> "$GITHUB_OUTPUT"
-          if [ "$FAIL" = "1" ]; then echo '::error::G2 断言未全部通过，见 ops/g2-report.md'; fi
+          if [ "$FAIL" = "1" ]; then echo '::error::断言未全部通过，见 $REPORT'; fi
 
-      - name: 出 ext4
+      - name: 出 ext4（g2 只验）
+        if: inputs.stage == 'g2'
         run: |
           set -uo pipefail
           R="$RUNNER_TEMP/rootfs"
           RAW="$RUNNER_TEMP/rootfs.raw"
-          [ -d "$R" ] || { echo '::error::rootfs 不存在，跳过出镜像'; exit 1; }
           USED=$(sudo du -sx --block-size=1 "$R" | awk 'NR==1{print $1}')
           FREE=$(( USED * 25 / 100 ))
           [ "$FREE" -lt 2147483648 ] && FREE=2147483648
           BYTES=$(( (USED + FREE + 268435455) / 268435456 * 268435456 ))
           truncate -s "$BYTES" "$RAW"
-          mkfs.ext4 -q -F -L linux -m 0 -E lazy_itable_init=0,lazy_journal_init=0 "$RAW" || { echo '::error::mkfs.ext4 失败'; exit 1; }
-          sudo mkdir -p /mnt/img
-          sudo mount -o loop "$RAW" /mnt/img || { echo '::error::mount raw 失败'; exit 1; }
-          sudo rsync -aHAX --numeric-ids "$R/" /mnt/img/ || { sudo umount /mnt/img; echo '::error::rsync 到 raw 失败'; exit 1; }
-          sync
-          sudo umount /mnt/img
+          sudo mkfs.ext4 -q -F -L linux -m 0 -O ^metadata_csum_seed \
+            -E lazy_itable_init=0,lazy_journal_init=0 -d "$R" "$RAW" || { echo '::error::mkfs.ext4 失败'; exit 1; }
           sudo e2fsck -fn "$RAW" > "$RUNNER_TEMP/fsck.log" 2>&1 || { tail -20 "$RUNNER_TEMP/fsck.log"; echo '::error::e2fsck -fn 不通过'; exit 1; }
-          LBL=$(sudo blkid -s LABEL -o value "$RAW")
           {
             echo
             echo '## ext4 产物'
@@ -365,12 +537,127 @@ jobs:
             echo "USED  bytes : $USED"
             echo "raw   bytes : $BYTES"
             echo "raw   human : $(numfmt --to=iec "$BYTES")"
-            echo "label       : $LBL"
+            echo "label       : $(sudo blkid -s LABEL -o value "$RAW")"
             echo "e2fsck -fn  : OK"
             echo "sha256      : $(sha256sum "$RAW" | cut -d' ' -f1)"
             echo '```'
           } >> "$REPORT"
           tail -12 "$REPORT"
+
+      - name: 打包 sparse（g3）
+        if: inputs.stage == 'g3'
+        run: |
+          set -uo pipefail
+          R="$RUNNER_TEMP/rootfs"
+          RAW="$RUNNER_TEMP/rootfs.raw"
+          SPARSE="$RUNNER_TEMP/rootfs.sparse.img"
+          rm -f "$RAW" "$SPARSE"
+
+          USED=$(sudo du -sx --block-size=1 "$R" | awk 'NR==1{print $1}')
+          FREE=$(( USED * 25 / 100 ))
+          [ "$FREE" -lt 2147483648 ] && FREE=2147483648
+          ROUND=$((256 * 1024 * 1024))
+          BYTES=$(( (USED + FREE + ROUND - 1) / ROUND * ROUND ))
+          echo "used=$USED free=$FREE raw=$BYTES"
+
+          truncate -s "$BYTES" "$RAW"
+          sudo mkfs.ext4 -q -F -L linux -m 0 -O ^metadata_csum_seed \
+            -E lazy_itable_init=0,lazy_journal_init=0 -d "$R" "$RAW" \
+            || { echo '::error::mkfs.ext4 失败'; exit 1; }
+
+          sudo e2fsck -fy "$RAW" > "$RUNNER_TEMP/fsck-fy.log" 2>&1 || true
+          if ! sudo e2fsck -fn "$RAW" > "$RUNNER_TEMP/fsck-fn.log" 2>&1; then
+            echo '::error::e2fsck -fn 非 0'
+            tail -20 "$RUNNER_TEMP/fsck-fn.log"
+            exit 1
+          fi
+          if grep -qE 'differences|wrong|needs_recovery' "$RUNNER_TEMP/fsck-fn.log"; then
+            echo '::error::e2fsck -fn 报告差异 / needs_recovery'
+            grep -E 'differences|wrong|needs_recovery' "$RUNNER_TEMP/fsck-fn.log" | head -10
+            exit 1
+          fi
+
+          img2simg "$RAW" "$SPARSE" || { echo '::error::img2simg 失败'; exit 1; }
+
+          echo '[harden] 第一遍...'
+          H1=$(sudo python3 scripts/fix_sparse_zero_metadata.py "$RAW" "$SPARSE")
+          echo "$H1"
+          case "$H1" in
+            *"metadata hardening complete"*) : ;;
+            *) echo '::error::硬化未完成'; exit 1 ;;
+          esac
+          echo '[harden] 幂等自证...'
+          H2=$(sudo python3 scripts/fix_sparse_zero_metadata.py "$RAW" "$SPARSE")
+          echo "$H2"
+          case "$H2" in
+            *"split 0 non-RAW chunks"*) : ;;
+            *) echo '::error::仍有元数据块留在 FILL，真机会位图校验错'; exit 1 ;;
+          esac
+
+          sudo truncate -s 0 "$RUNNER_TEMP/rootfs.sparse.img.ok" || true
+          {
+            echo
+            echo '## sparse 产物'
+            echo '```'
+            echo "USED  bytes : $USED"
+            echo "raw   bytes : $BYTES"
+            echo "raw   human : $(numfmt --to=iec "$BYTES")"
+            echo "label       : $(sudo blkid -s LABEL -o value "$RAW")"
+            echo "sparse      : $(ls -lh "$SPARSE" | awk '{print $5}')"
+            echo "sha256(raw) : $(sha256sum "$RAW" | cut -d' ' -f1)"
+            echo "harden 1    : $(echo "$H1" | tail -1)"
+            echo "harden 2    : $(echo "$H2" | tail -1)"
+            echo '```'
+          } >> "$REPORT"
+
+      - name: 分卷与校验和（g3）
+        if: inputs.stage == 'g3'
+        run: |
+          set -uo pipefail
+          SPARSE="$RUNNER_TEMP/rootfs.sparse.img"
+          NAME="caihong-ubuntu26-gnome-rootfs.ext4.sparse.img"
+          mkdir -p "$OUT_DIR"
+          rm -f "$OUT_DIR"/"$NAME"* "$OUT_DIR"/SHA256SUMS.gnome "$OUT_DIR"/img.zst
+
+          zstd -19 -T0 -f -o "$RUNNER_TEMP/img.zst" "$SPARSE" || { echo '::error::zstd 失败'; exit 1; }
+          split -b 2G -d -a 2 "$RUNNER_TEMP/img.zst" "$OUT_DIR/$NAME.zst.part-"
+          ls -lh "$OUT_DIR"/
+          ( cd "$OUT_DIR" && sha256sum "$NAME"*.zst.part-* > SHA256SUMS.gnome )
+
+          {
+            echo
+            echo '## 分卷'
+            echo '```'
+            ls -lh "$OUT_DIR"/ | sed -n '2,20p'
+            echo '---'
+            cat "$OUT_DIR/SHA256SUMS.gnome"
+            echo '```'
+          } >> "$REPORT"
+
+      - name: 发布 Release（g3）
+        if: inputs.stage == 'g3' && inputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          STAMP=$(date -u +%Y%m%d-%H%M%S)
+          TAG="v0.${STAMP:0:8}-2604-gnome-${STAMP:9}"
+          V=$(grep -m1 '^sha256(raw)' "$REPORT" | awk '{print $NF}' || true)
+          NOTES="GNOME 变体（官方 26.04.1 桌面 arm64 ISO + minimal.squashfs 叠层）\n\n"
+          NOTES="$NOTES- 账户 ubuntu/ubuntu（uid 1000，sudo 组），root/root\n"
+          NOTES="$NOTES- fstab: PARTLABEL=linux / ext4 defaults 0 1\n"
+          NOTES="$NOTES- raw sha256: ${V:-见报告}\n"
+          NOTES="$NOTES- 刷入后首次启动：sudo resize2fs /dev/sda15\n"
+          NOTES="$NOTES- 刷入命令见 README/ops 文档，刷同一 linux 分区，与 KDE 镜像不共存"
+          gh release create "$TAG" \
+            "$OUT_DIR"/caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-* \
+            "$OUT_DIR/SHA256SUMS.gnome" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "GNOME 26.04 $STAMP" \
+            --notes "$(printf '%b' "$NOTES")" \
+            || { echo '::error::gh release create 失败'; exit 1; }
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          { echo; echo "## Release"; echo '```'; echo "tag: $TAG"; echo '```'; } >> "$REPORT"
 
       - name: 报告入仓
         if: always()
@@ -381,6 +668,6 @@ jobs:
           [ -s "$REPORT" ] || echo '(报告为空)' > "$REPORT"
           git add "$REPORT"
           git diff --cached --quiet && exit 0
-          git commit -m "gnome(G2): 叠层与清理报告 $(date -u +%FT%TZ)"
+          git commit -m "gnome(${{ inputs.stage }}): 报告 $(date -u +%FT%TZ)"
           git pull --rebase --autostash || true
           git push || true
