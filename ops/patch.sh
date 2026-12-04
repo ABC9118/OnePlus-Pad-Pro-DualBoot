@@ -28,11 +28,11 @@ if 'Heal /dev/null' not in s:
     s = s.replace(anchor, heal + anchor, 1)
 
 # 发布步骤本身不再依赖 /dev/null（Heal 在前，但双保险）
+before = s
 s = s.replace('if gh release view "$TAG" >/dev/null 2>&1; then',
               'if gh release view "$TAG" > /tmp/relcheck.log 2>&1; then')
-
+print('main.yml changed:', s != orig, '| release-check 改写:', s != before)
 open(p, 'w').write(s)
-print('main.yml changed:', s != orig)
 PY
 
 # ---------------------------------------------------------------- pack_and_verify.sh
@@ -72,12 +72,15 @@ bash -n scripts/p26/pack_and_verify.sh && echo 'bash -n pack ok'
 bash -n scripts/build_rootfs.sh && echo 'bash -n build_rootfs ok'
 python3 - <<'PY'
 import yaml
-with open('.github/workflows/main.yml') as f:
-    d = yaml.safe_load(f)
-steps = d['jobs']['rootfs']['steps']
-names = [s.get('name') for s in steps]
-print('与 /dev/null 相关步骤顺序:', [n for n in names if n and ('Heal' in n or 'Publish' in n)])
-assert any(n == 'Heal /dev/null' for n in names), 'Heal 步骤没进去'
-print('yaml ok, 共', len(steps), '步')
+d = yaml.safe_load(open('.github/workflows/main.yml'))
+found = []
+for jid, job in d['jobs'].items():
+    for st in job.get('steps', []):
+        if st.get('name') in ('Heal /dev/null', 'Publish GitHub release'):
+            found.append((jid, st['name']))
+print('命中步骤:', found)
+assert any(n == 'Heal /dev/null' for _j, n in found), 'Heal 步骤没进去'
+assert any(n == 'Publish GitHub release' for _j, n in found), 'Publish 步骤没了'
+print('yaml ok')
 PY
-git diff --stat
+grep -n "mount --bind /dev " scripts/p26/pack_and_verify.sh || echo 'bind /dev 已移除'
