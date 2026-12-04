@@ -21,10 +21,6 @@ IMG_MNT="/var/cache/ubuntu_kde_mnt"
 
 mkdir -p "$OUT_DIR" "$ROOTFS" "$IMG_MNT"
 
-# /bootstore：linux 分区里的普通目录，存 Android boot_a / dtbo_a 备份，供切槽时刷回。
-# 独立 GPT 分区方案已否决（ABL 黑屏），这里只建目录，不进 fstab。
-install -d -m 0755 "$ROOTFS/bootstore"
-
 
 # Clean old GNOME image
 umount -lf /tmp/ubu_mnt 2>/dev/null || true
@@ -39,6 +35,10 @@ if [ ! -x "$ROOTFS/usr/bin/plasmashell" ]; then
 else
     echo "[1/10] Reusing existing clean Ubuntu 26.04.1 ARM64 base in $ROOTFS..."
 fi
+
+# /bootstore：linux 分区里的普通目录，存 Android boot_a / dtbo_a 备份，供切槽时刷回。
+# 独立 GPT 分区方案已否决（ABL 黑屏），这里只建目录，不进 fstab。
+install -d -m 0755 "$ROOTFS/bootstore"
 
 # Prepare chroot mounts
 mount --bind /proc "$ROOTFS/proc"
