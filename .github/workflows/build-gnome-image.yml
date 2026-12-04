@@ -34,9 +34,9 @@ on:
         required: false
         default: 'false'
       deb_tag:
-        description: 'caihong-debs 的 Release tag（g3 用，例如 apt-0.20261204.6）'
+        description: 'caihong-debs 的 Release tag（g3 用）'
         required: false
-        default: 'apt-0.20261204.6'
+        default: 'apt-0.20261204.7'
       publish:
         description: 'g3 是否建 Release（true/false）'
         required: false
@@ -112,8 +112,8 @@ jobs:
           [ "$ok" = 1 ] || { echo '::error::apt-get update 连续失败'; exit 1; }
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             squashfs-tools rsync e2fsprogs util-linux zstd \
-            android-sdk-libsparse-utils
-          for t in unsquashfs rsync mkfs.ext4 e2fsck img2simg simg2img zstd split; do
+            android-sdk-libsparse-utils dpkg-dev
+          for t in unsquashfs rsync mkfs.ext4 e2fsck img2simg simg2img zstd split dpkg-scanpackages; do
             command -v "$t" >/dev/null || { echo "::error::缺工具 $t"; exit 1; }
           done
           {
@@ -369,11 +369,18 @@ jobs:
           done < "$D/urls.txt"
           note "下载完成: $(ls -1 "$D"/*.deb | wc -l) 个，$(du -sh "$D" | cut -f1)"
 
-          # ---- 2) 建本地源 ----
+          # ---- 2) 建本地源 + 生成 Packages 索引 ----
+          # 目录式 file: 源必须有 Packages/Packages.gz，否则 apt 报
+          # E: Unable to locate package（上一轮就是这么挂的）。
           sudo mkdir -p "$R/opt/caihong"
           sudo cp "$D"/*.deb "$R/opt/caihong/"
           echo 'deb [trusted=yes] file:///opt/caihong ./' | sudo tee "$R/etc/apt/sources.list.d/caihong.list" >/dev/null
-          note "本地源: file:///opt/caihong"
+          sudo sh -c "cd '$R/opt/caihong' && dpkg-scanpackages -m . /dev/null 2>/dev/null | gzip -9c > Packages.gz"
+          if [ ! -s "$R/opt/caihong/Packages.gz" ]; then
+            echo '::error::Packages.gz 生成失败'
+            exit 1
+          fi
+          note "本地源: file:///opt/caihong，索引 $(zcat "$R/opt/caihong/Packages.gz" | grep -c '^Package:') 个包"
 
           # ---- 3) chroot 准备：/proc + 最小 /dev + resolv.conf ----
           sudo mount --bind /proc "$R/proc" 2>/dev/null || sudo mount -t proc proc "$R/proc" 2>/dev/null || true
