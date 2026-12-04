@@ -1,96 +1,45 @@
 #!/bin/sh
-# caihong-switch —— A/B 槽位切换（Linux → Android）
+# caihong-switch —— Linux → Android 切换入口（boot 槽互换，只动 A 槽）
 #
-# 这台平板是标准 A/B 设备：ColorOS 在 slot A，Ubuntu 在 slot B。
-# Android 侧用 CaihongSwitcher.apk（同一套 qbootctl 源码）切到 slot B 进 Ubuntu；
-# Linux 侧用本脚本反向切回 slot A。
+# 实现搬到 /usr/bin/caihong-boot（caihong-boot 包）：
+#   切回 Android = 把 /bootstore/boot_android.img 写回 boot_a、
+#                  /bootstore/dtbo_android.img 写回 dtbo_a，然后重启。
+# 不再写 GPT attribute，也不再调 qbootctl -s（SM8650 上那条路会走
+# gpt_utils_set_xbl_boot_partition() -> set_boot_lun()，把 UFS boot LUN 指错，
+# 设备直接落 fastboot，只能 9008 救）。
 #
-# 为什么不用 qbootctl -s：
-#   qbootctl -s 除写 GPT attribute 之外，还会调 gpt_utils_set_xbl_boot_partition()
-#   -> set_boot_lun()，即切 UFS 的 boot LUN（msm8996 时代 XBL 放两个 boot LUN 的老机制）。
-#   本机 SM8650 的 xbl 是普通 GPT 分区（xbl_a / xbl_b），boot LUN 不该动；一旦
-#   bBootLunEn 被指错，设备直接落 fastboot，只能 9008 救。所以 Android 侧只走
-#   vendor 的 bootctl，从不在 Linux 侧调 qbootctl -s。
-#   本脚本改用一个自编的小工具 caihong-slotctl -S：同一份源码，只写 attribute 位、
-#   跳过 xbl boot LUN 切换（编译进 rootfs，随镜像走）。
-#
-# 用法：
-#   caihong-switch status                    看当前槽位和两个槽的标记
-#   caihong-switch to-android                切到 slot A 并重启（默认）
-#   caihong-switch to-android --no-reboot    只写槽位不重启（先回读验证再自己重启）
-#   caihong-switch mark-ok                   把当前槽标记为启动成功
+# 用法（与老脚本兼容）：
+#   caihong-switch status
+#   caihong-switch to-android [--no-reboot]
+#   caihong-switch to-linux   [--no-reboot]
 set -eu
 
-QBOOTCTL="${QBOOTCTL:-/usr/local/sbin/qbootctl}"
-SLOTCTL="${SLOTCTL:-/usr/local/bin/caihong-slotctl}"
-
-die() { echo "caihong-switch: $*" >&2; exit 1; }
-
-[ "$(id -u)" = 0 ] || die "需要 root（槽位写在 GPT 里，普通用户改不了）"
-
-# qbootctl 的输出带前导下划线（"Current slot: _b"），统一剥掉再比
-norm_slot() { tr -d '_ ' | cut -c1; }
-
-# qbootctl 只用来「读」，写槽位一律走 caihong-slotctl（见文件头说明）
-current_slot() { "$QBOOTCTL" -c 2>/dev/null | sed -n 's/^Current slot: *//p' | norm_slot; }
-active_slot()  { "$QBOOTCTL" -a 2>/dev/null | sed -n 's/^Active slot: *//p'  | norm_slot; }
-
-need_qbootctl() { [ -x "$QBOOTCTL" ] || die "找不到 $QBOOTCTL，槽位只读查询不可用"; }
-
-cmd_status() {
-    need_qbootctl
-    echo "当前运行槽：$(current_slot)"
-    echo "下次启动槽：$(active_slot)"
-    for s in a b; do
-        "$QBOOTCTL" -b "$s" 2>&1 | sed 's/^/  /'
-        "$QBOOTCTL" -n "$s" 2>&1 | sed 's/^/  /'
-    done
-    echo
-    echo "约定：slot a = ColorOS（Android），slot b = Ubuntu"
-}
-
-cmd_to_android() {
-    do_reboot=1
-    [ "${1:-}" = "--no-reboot" ] && do_reboot=0
-
-    need_qbootctl
-    [ -x "$SLOTCTL" ] || die "找不到 $SLOTCTL（应该随 rootfs 装在 /usr/local/bin/）。\
-没有它就不写槽位——不会退回 qbootctl -s，那条路在本机会把 boot LUN 指错。"
-
-    before="$(current_slot)"
-    echo "当前：${before:-未知} → 目标：a (ColorOS)"
-
-    # 目标槽必须 bootable，否则切过去就是空槽
-    "$QBOOTCTL" -b a >/dev/null 2>&1 || die "slot a 不是 bootable，切过去开不了机，已放弃"
-
-    "$SLOTCTL" -S a || die "写 slot a 失败"
-
-    # 必须回读：GPT 被 UFS BSG 挡住时可能静默不写
-    after="$(active_slot)"
-    [ "$after" = a ] || die "写完后 active slot 还是 ${after:-空}，没真正写进去，已放弃重启"
-    echo "已写入：active slot = a（只改了 GPT attribute，没动 xbl boot LUN）"
-    sync
-
-    if [ "$do_reboot" = 1 ]; then
-        echo "3 秒后重启进入 ColorOS…（Ctrl+C 可中止）"
-        sleep 3
-        systemctl reboot
-    else
-        echo "未重启。确认无误后手动重启即可进 ColorOS。"
-    fi
-}
-
-cmd_mark_ok() {
-    need_qbootctl
-    "$QBOOTCTL" -m && echo "当前槽已标记为启动成功"
+BOOTCTL="${BOOTCTL:-/usr/bin/caihong-boot}"
+[ -x "$BOOTCTL" ] || {
+    echo "caihong-switch: 缺少 $BOOTCTL（由 caihong-boot 包提供）" >&2
+    exit 1
 }
 
 case "${1:-status}" in
-    status)     cmd_status ;;
-    to-android) shift; cmd_to_android "${1:-}" ;;
-    mark-ok)    cmd_mark_ok ;;
-    -h|--help|help)
-        sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
+    status)
+        exec "$BOOTCTL" status
         ;;
-    *) die "不认识的子命令：$1（试试 status / to-android / mark-ok）" ;;
+    to-android)
+        shift
+        if [ $# -gt 0 ]; then exec "$BOOTCTL" to-android "$@"; else exec "$BOOTCTL" to-android; fi
+        ;;
+    to-linux)
+        shift
+        if [ $# -gt 0 ]; then exec "$BOOTCTL" to-linux "$@"; else exec "$BOOTCTL" to-linux; fi
+        ;;
+    mark-ok)
+        echo "已不需要 mark-ok：boot 槽互换不写 slot 标记"
+        ;;
+    -h|--help|help)
+        sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+        ;;
+    *)
+        echo "caihong-switch: 不认识的子命令：$1（status / to-android / to-linux）" >&2
+        exit 1
+        ;;
 esac
