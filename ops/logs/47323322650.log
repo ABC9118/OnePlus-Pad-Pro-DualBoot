@@ -1,0 +1,28 @@
+# ABC9118/OnePlus-Pad-Pro-DualBoot run 47323322650 2026-12-04T11:20:31Z lines=26
+
+Build Ubuntu KDE rootfs and publish	Free space before upload	﻿2026-12-04T11:19:53.3203637Z ##[group]Run sudo umount -lf /var/cache/arch_mnt 2>/dev/null || true
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3204148Z ^[[36;1msudo umount -lf /var/cache/arch_mnt 2>/dev/null || true^[[0m
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3204538Z ^[[36;1msudo umount -lf /var/cache/ubuntu_kde_mnt 2>/dev/null || true^[[0m
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3204912Z ^[[36;1msudo rm -rf /var/cache/arch.raw.img "$RAW_IMG" \^[[0m
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3205277Z ^[[36;1m  /var/cache/ubuntu_kde_build /var/cache/caihong_kernel_build^[[0m
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3205600Z ^[[36;1mdf -h /^[[0m
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3225690Z shell: /usr/bin/bash -e {0}
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3225907Z env:
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3226182Z   PLATFORM_REPO: https://github.com/Osilvfe/caihong-linux-rootfs.git
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3226513Z   UBUNTU_VER: 26.04
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3226699Z   VER_SLUG: 2604
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3226868Z   DIST_SUITE: resolute
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3227057Z   BASE_DIR: releases/26.04/release
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3227283Z   ENTRY: scripts/p26/build_rootfs.sh
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3227519Z   PACK_ENTRY: scripts/pack_rootfs.sh
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3227796Z   RAW_IMG: /var/cache/ubuntu26_kde_raw.img
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3228089Z   SPARSE_IMG: caihong-ubuntu26-rootfs.ext4.sparse.img
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3228394Z   IMG_TITLE: Caihong Ubuntu 26.04 (KDE Plasma 6)
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3228661Z   RELEASE_TITLE: Caihong Ubuntu 26.04
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3229227Z   BASE_TARBALL: /home/runner/work/OnePlus-Pad-Pro-DualBoot/OnePlus-Pad-Pro-DualBoot/deploy/rootfs/ubuntu-base-26.04.1-base-arm64.tar.gz
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3229807Z   KVER: 7.3.0-g65fe223c56b8-dirty
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3230015Z ##[endgroup]
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3269669Z /home/runner/work/_temp/3023ee4a-f5a1-4afa-af6d-751f462b39f9.sh: line 1: /dev/null: Permission denied
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:53.3273427Z /home/runner/work/_temp/3023ee4a-f5a1-4afa-af6d-751f462b39f9.sh: line 2: /dev/null: Permission denied
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:57.3845672Z rm: cannot remove '/var/cache/ubuntu_kde_build/dev/pts/ptmx': Operation not permitted
+Build Ubuntu KDE rootfs and publish	Free space before upload	2026-12-04T11:19:57.3886235Z ##[error]Process completed with exit code 1.
