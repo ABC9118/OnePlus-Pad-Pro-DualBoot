@@ -1,0 +1,171 @@
+# caihong GNOME 产线（独立于 KDE 线，不改 scripts/p26/build_rootfs.sh）
+#
+# G1（本文件当前仅实现这一段）：只勘察，不产出镜像。
+#   下载官方 26.04 LTS ARM64 桌面 ISO → 校验 sha256 → 只读挂载 →
+#   打印 casper/install-sources.yaml 与各层 .size → 逐层跑 unsquashfs -lq，
+#   查哪层里有 usr/bin/gnome-shell / usr/sbin/gdm3 / usr/bin/rsync。
+# 为什么要先勘察：26.04 的桌面 ISO 已经没有 casper/filesystem.squashfs，
+# 改成 install-sources.yaml + 多层 minimal*.squashfs，到底叠哪几层才能得到
+# 完整桌面，必须看官方 yaml 与层内容，不能猜。
+#
+# 注意：arm64 桌面 ISO 不在 releases.ubuntu.com（那里 26.04 只有 amd64），
+# 在 cdimage.ubuntu.com。
+name: build-gnome-image
+
+on:
+  workflow_dispatch:
+    inputs:
+      iso_url:
+        description: 'Ubuntu 26.04 LTS ARM64 桌面 ISO 直链（留空用 cdimage 默认）'
+        required: false
+        default: ''
+      scan_layers:
+        description: '是否逐层扫文件清单（unsquashfs -lq，仅读不写盘）'
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-gnome-image
+  cancel-in-progress: false
+
+env:
+  REF_DIR: https://cdimage.ubuntu.com/releases/26.04/release
+  DEFAULT_ISO: ubuntu-26.04.1-desktop-arm64.iso
+
+jobs:
+  probe:
+    name: G1 只读勘察
+    # 必须原生 arm64；用 x86 + qemu 会把 90 分钟预算烧光
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - name: 环境与磁盘
+        run: |
+          set -euo pipefail
+          uname -m
+          nproc
+          free -g
+          df -h /
+          df -i /
+          {
+            echo '## G1 勘察环境'
+            echo
+            echo '| 项 | 值 |'
+            echo '| --- | --- |'
+            echo "| 架构 | \`$(uname -m)\` |"
+            echo "| 剩余空间 | \`$(df -h / | awk 'NR==2{print $4}')\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 安装 squashfs-tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq squashfs-tools file
+
+      - name: 解析 ISO 地址并取官方 sha256
+        id: iso
+        env:
+          IN_URL: ${{ inputs.iso_url }}
+        run: |
+          set -euo pipefail
+          URL="${IN_URL:-$REF_DIR/$DEFAULT_ISO}"
+          NAME="$(basename "$URL")"
+          echo "ISO: $URL"
+          SUMS="$(curl -fsSL --retry 3 "$REF_DIR/SHA256SUMS")"
+          WANT="$(printf '%s\n' "$SUMS" | awk -v n="$NAME" '$2==("*" n) || $2==n {print $1}')"
+          if [ -z "$WANT" ]; then
+            echo "::error::官方 SHA256SUMS 里没有 $NAME，先确认文件名（不许自己换 server/x86 ISO）"
+            exit 1
+          fi
+          echo "官方 sha256: $WANT"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "sha=$WANT" >> "$GITHUB_OUTPUT"
+
+      - name: 下载并校验 ISO
+        env:
+          URL: ${{ steps.iso.outputs.url }}
+          NAME: ${{ steps.iso.outputs.name }}
+          WANT: ${{ steps.iso.outputs.sha }}
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/iso"
+          mkdir -p "$D"
+          curl -fL --retry 3 --retry-delay 5 -o "$D/$NAME" "$URL"
+          ls -lh "$D/$NAME"
+          echo "$WANT  $D/$NAME" | sha256sum -c -
+          echo "ISO_SHA_OK"
+          df -h /
+
+      - name: 挂载并打印 install-sources.yaml
+        env:
+          NAME: ${{ steps.iso.outputs.name }}
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/iso"
+          sudo mkdir -p /mnt/iso
+          sudo mount -o loop,ro "$D/$NAME" /mnt/iso
+          echo '=== ISO 根目录 ==='
+          ls -1 /mnt/iso
+          echo '=== .disk/info ==='
+          cat /mnt/iso/.disk/info || true
+          echo '=== casper/ 目录 ==='
+          sudo ls -lh /mnt/iso/casper | head -60
+          echo '=== casper/install-sources.yaml ==='
+          sudo cat /mnt/iso/casper/install-sources.yaml || echo '(没有 install-sources.yaml)'
+          echo '=== 各层 .size ==='
+          for f in /mnt/iso/casper/*.size; do
+            [ -f "$f" ] || continue
+            echo "$(basename "$f"): $(sudo cat "$f")"
+          done
+          {
+            echo '## ISO 实际情况'
+            echo
+            echo '```'
+            sudo cat /mnt/iso/.disk/info || true
+            echo '```'
+            echo
+            echo '### install-sources.yaml'
+            echo
+            echo '```yaml'
+            sudo cat /mnt/iso/casper/install-sources.yaml || echo '(缺失)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 逐层扫描关键文件
+        if: inputs.scan_layers
+        run: |
+          set -euo pipefail
+          M=/mnt/iso/casper
+          echo '| 层 | 大小 | 文件数 | gnome-shell | gdm3 | rsync |' > /tmp/layers.md
+          echo '| --- | --- | --- | --- | --- | --- |' >> /tmp/layers.md
+          for f in $M/*.squashfs; do
+            b="$(basename "$f")"
+            sz="$(sudo du -h "$f" | cut -f1)"
+            # -lq 只列清单，不写盘
+            CNT=$(sudo unsquashfs -lq "$f" 2>/dev/null | wc -l)
+            G=$(sudo unsquashfs -lq "$f" 2>/dev/null | grep -cE '/usr/(bin|sbin)/gnome-shell$' || true)
+            D=$(sudo unsquashfs -lq "$f" 2>/dev/null | grep -cE '/usr/(bin|sbin)/gdm3$' || true)
+            R=$(sudo unsquashfs -lq "$f" 2>/dev/null | grep -cE '/usr/bin/rsync$' || true)
+            echo "$b: size=$sz files=$CNT gnome-shell=$G gdm3=$D rsync=$R"
+            echo "| \`$b\` | $sz | $CNT | $G | $D | $R |" >> /tmp/layers.md
+          done
+          {
+            echo '## 各层内容探测'
+            echo
+            echo '只看有无关键二进制；文件数是 -lq 列出的行数，不等于真实文件数。'
+            echo
+            cat /tmp/layers.md
+          } >> "$GITHUB_STEP_SUMMARY"
+          df -h /
+
+      - name: 卸载并清理
+        if: always()
+        run: |
+          sudo umount -lf /mnt/iso || true
+          rm -rf "$RUNNER_TEMP/iso" || true
+          df -h /
