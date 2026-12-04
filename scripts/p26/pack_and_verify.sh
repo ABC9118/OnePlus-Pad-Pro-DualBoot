@@ -496,12 +496,7 @@ rsync -aHAX --numeric-ids "$ROOTFS/" "$PACK_MNT/"
 sync -f "$PACK_MNT"
 umount "$PACK_MNT"
 
-# heal host /dev/null（chroot 里跑的 postinst 会把它改坏，
-# 否则后续 Publish release 步骤里 gh 连 git 都起不来）
-if [ ! -c /dev/null ] || [ ! -w /dev/null ]; then
-    rm -f /dev/null
-    mknod -m 666 /dev/null c 1 3
-fi
+# （heal 已移到文件末尾，统一收尾）
 rmdir "$PACK_MNT" 2>/dev/null || true
 
 # 上游只跑一遍 e2fsck -fy；这里多一条「修不动就中止」（rc>1 才是真故障，rc=1 是已修好）。
@@ -531,3 +526,15 @@ sed -i 's/\r$//' "$WORKSPACE/scripts/p26/verify_rootfs.sh"
 export SPARSE_IMG="$SPARSE_OUT"
 echo "verify target: $SPARSE_IMG"
 bash "$WORKSPACE/scripts/p26/verify_rootfs.sh"
+
+# ---- END OF pack_and_verify: cleanup ----
+# 本脚本在 chroot 里跑过 deb postinst，可能把宿主 /dev/null 改坏；
+# 同时把 chroot 的设备挂载点解干净，让 workflow 能直接 rm -rf 构建树。
+for _m in "$ROOTFS/dev/pts" "$ROOTFS/dev" "$ROOTFS/sys" "$ROOTFS/proc"; do
+    [ -n "${_m:-}" ] && umount -lf "$_m" || true
+done
+if [ ! -c /dev/null ] || [ ! -w /dev/null ]; then
+    rm -f /dev/null
+    mknod -m 666 /dev/null c 1 3
+fi
+ls -l /dev/null
