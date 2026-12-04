@@ -253,7 +253,6 @@ fi
 # 3) 浏览器：只留 Falkon。epiphany 是后续单独装进来的（apt 列表里没有），
 #    这里显式 purge，并清掉 data 包。
 chroot "$ROOTFS" apt-get purge -y epiphany-browser epiphany-browser-data 2>/dev/null || true
-chroot "$ROOTFS" apt-get autoremove -y --no-install-recommends 2>/dev/null || true
 
 # 4) 屏幕键盘：本次移除 maliit 与 qt virtualkeyboard 插件（后续版本再按新方案加回）。
 #    caihong-im-auto 依赖 com.github.maliit.keyboard.desktop，一并移除，避免每次开机
