@@ -135,6 +135,12 @@ data class StorageMemoryInfo(
     val linuxPartitionBytes: Long? = null,
 )
 
+/**
+ * 当前启动槽状态。
+ *
+ * 本机不再用 A/B 槽位切换，而是 boot 槽互换：Linux 的 boot 刷到 boot_a，dtbo_a 写零，
+ * 重启后 ABL 直接拿 boot_a 的 Linux 内核。所以 targetLinuxSlot 恒为 A。
+ */
 data class BootState(
     val currentSlot: SlotId? = null,
     val nextBootSlot: SlotId? = null,
@@ -143,12 +149,29 @@ data class BootState(
     val rootDetail: String = "检查中...",
     val backendLabel: String = "",
     val lastError: String? = null,
+    /** boot_a 里实际装的是 Android 还是 Linux。 */
+    val bootARole: SlotRole = SlotRole.UNKNOWN,
+    /** /sdcard/caihong/boot_linux.img 大小，null 表示没放。 */
+    val linuxImageBytes: Long? = null,
+    /** /sdcard/caihong/boot_android.img 大小，null 表示还没备份过。 */
+    val androidBootBackupBytes: Long? = null,
+    /** /sdcard/caihong/dtbo_android.img 大小，null 表示还没备份过。 */
+    val androidDtboBackupBytes: Long? = null,
+    /** boot_a 分区总容量。 */
+    val bootAPartitionBytes: Long? = null,
 ) {
     val targetLinuxSlot: SlotId
-        get() = currentSlot?.opposite() ?: SlotId.B
+        get() = SlotId.A
 
+    /** boot_a 已经是 Linux，只差重启。 */
     val hasPendingSwitch: Boolean
-        get() = currentSlot != null && nextBootSlot != null && nextBootSlot != currentSlot
+        get() = bootARole == SlotRole.LINUX
+
+    val linuxImageReady: Boolean
+        get() = (linuxImageBytes ?: 0L) > 0L
+
+    val backupReady: Boolean
+        get() = (androidBootBackupBytes ?: 0L) > 0L
 }
 
 sealed interface SwitchOutcome {
