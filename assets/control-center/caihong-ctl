@@ -6,11 +6,18 @@
 #   caihong-ctl fast                  # 关旁路，为 VOOC/PPS 握手让路
 #   caihong-ctl limit <0-100>         # 充电上限（charge_control_end_threshold）
 #   caihong-ctl profile <power-saver|balanced|performance>
+#   caihong-ctl profile-get           # 读三档的自定义 cpu/gpu/boost 配置
+#   caihong-ctl profile-set <key> <cpu 0-100> <gpu 0-100> <boost 0|1>
+#   caihong-ctl profile-restore       # 按配置重新应用当前档（开机用）
 #   caihong-ctl brightness <0-100>
 #   caihong-ctl rtc                   # 立即把系统时间写进 RTC
 #
-# 说明: charge_behaviour 是延迟下发的(驱动内部 5s 轮询), 写完立刻读还会是旧值,
-# 所以这里写完固定等 6 秒再回报状态。
+# 说明:
+# 1) charge_behaviour 是延迟下发的(驱动内部 5s 轮询), 写完立刻读还会是旧值,
+#    所以这里写完固定等 6 秒再回报状态。
+# 2) 三档的 cpu/gpu 百分比与 boost 存在 /etc/caihong/profiles.json,
+#    profile-set 既落盘又立即生效; 百分比相对 cpuinfo_max_freq,
+#    取 scaling_available_frequencies 里不超过该值的最高一档。
 
 set -u
 
@@ -22,6 +29,11 @@ FASTCHG=$P/oneplus_fastchg_status
 CP=/sys/class/power_supply/sc8547-0-6f
 BL=/sys/class/backlight/ktz8866-backlight
 RTC_WRITE=/usr/local/bin/caihong-rtc-write
+CPUFREQ=/sys/devices/system/cpu/cpufreq
+GPUFREQ=/sys/class/devfreq/3d00000.gpu
+BOOST=$CPUFREQ/boost
+CFG=/etc/caihong/profiles.json
+DEFAULTS='{"power-saver":{"cpu":30,"gpu":50,"boost":0},"balanced":{"cpu":60,"gpu":80,"boost":0},"performance":{"cpu":100,"gpu":100,"boost":1}}'
 
 die() { echo "错误: $*" >&2; exit 1; }
 
@@ -54,6 +66,66 @@ show_status() {
     echo "brightness=$(read_file "$BL/brightness")"
     echo "brightness_max=$(read_file "$BL/max_brightness")"
     echo "rtc=$(read_file /sys/class/rtc/rtc0/time)"
+}
+
+# ---------------------------------------------------------------- 档位配置
+ensure_cfg() {
+    [ -s "$CFG" ] && return 0
+    mkdir -p "$(dirname "$CFG")" || die "建不了 $(dirname "$CFG")"
+    printf '%s\n' "$DEFAULTS" > "$CFG" || die "写不了 $CFG"
+    chmod 644 "$CFG" 2>/dev/null || true
+}
+
+# 百分比 -> 最接近且不超过的可用频率（取不到可用表就直接按比例算）
+pick_freq() {
+    local hw=$1 pct=$2 list=$3 tgt best low f
+    [ -n "$hw" ] || return 1
+    tgt=$(( hw * pct / 100 ))
+    best=""
+    low=""
+    for f in $list; do
+        [ -n "$f" ] || continue
+        [ -z "$low" ] && low=$f
+        [ "$f" -le "$tgt" ] && best=$f
+    done
+    [ -n "$best" ] || best=${low:-$tgt}
+    echo "$best"
+}
+
+apply_limits() {
+    local key=$1 cpu=$2 gpu=$3 boost=$4 d hw tgt
+
+    # 先让 PPD 进对应档，再覆盖频率上限（PPD 只在切换/启动时写一次，
+    # 我们写在它后面才不会被立刻冲掉；插拔电源等事件可能触发 PPD 重新应用）
+    if command -v powerprofilesctl >/dev/null; then
+        powerprofilesctl set "$key" 2>/dev/null || echo "warn=powerprofilesctl set $key 失败"
+    fi
+
+    for d in $CPUFREQ/policy*; do
+        [ -d "$d" ] || continue
+        hw=$(read_file "$d/cpuinfo_max_freq")
+        tgt=$(pick_freq "$hw" "$cpu" "$(read_file "$d/scaling_available_frequencies")") || continue
+        echo "$tgt" > "$d/scaling_max_freq" 2>/dev/null \
+            || echo "warn=$(basename "$d") 写 scaling_max_freq 失败"
+    done
+
+    if [ -d "$GPUFREQ" ]; then
+        hw=$(read_file "$GPUFREQ/max_freq")
+        tgt=$(pick_freq "$hw" "$gpu" "$(read_file "$GPUFREQ/available_frequencies")") || tgt=""
+        if [ -n "$tgt" ]; then
+            echo "$tgt" > "$GPUFREQ/max_freq" 2>/dev/null || echo "warn=GPU 写 max_freq 失败"
+        fi
+    else
+        echo "warn=没有 $GPUFREQ"
+    fi
+
+    if [ -w "$BOOST" ]; then
+        echo "$boost" > "$BOOST" 2>/dev/null || echo "warn=写 boost 失败"
+    else
+        echo "warn=没有 $BOOST"
+    fi
+
+    echo "applied=$key cpu=${cpu}% gpu=${gpu}% boost=$boost"
 }
 
 [ -d "$B" ] || die "找不到 $B"
@@ -128,6 +200,52 @@ case "$cmd" in
         sleep 1
         echo "profile=$(powerprofilesctl get 2>/dev/null)"
         ;;
+    profile-get)
+        ensure_cfg
+        echo "active=$(powerprofilesctl get 2>/dev/null)"
+        cat "$CFG"
+        ;;
+    profile-set)
+        key="${2:-}"; cpu="${3:-}"; gpu="${4:-}"; bst="${5:-}"
+        case "$key" in
+            power-saver|balanced|performance) ;;
+            *) die "用法: caihong-ctl profile-set <key> <cpu 0-100> <gpu 0-100> <boost 0|1>" ;;
+        esac
+        for v in "$cpu" "$gpu"; do
+            case "$v" in ''|*[!0-9]*) die "cpu/gpu 必须是 0-100 的整数" ;; esac
+            [ "$v" -le 100 ] || die "cpu/gpu 范围 0-100"
+        done
+        case "$bst" in 0|1) ;; *) die "boost 只能是 0 或 1" ;; esac
+        ensure_cfg
+        python3 - "$CFG" "$key" "$cpu" "$gpu" "$bst" <<'PY' || die "写配置失败"
+import json, sys
+path, key, cpu, gpu, bst = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
+with open(path) as f:
+    data = json.load(f)
+data[key] = {"cpu": cpu, "gpu": gpu, "boost": bst}
+with open(path, "w") as f:
+    json.dump(data, f, indent=2)
+PY
+        echo "saved=$key cpu=$cpu gpu=$gpu boost=$bst"
+        apply_limits "$key" "$cpu" "$gpu" "$bst"
+        ;;
+    profile-restore)
+        ensure_cfg
+        key=$(powerprofilesctl get 2>/dev/null)
+        [ -n "$key" ] || key=balanced
+        cfgline=$(python3 - "$CFG" "$key" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1]) as f:
+        d = json.load(f).get(sys.argv[2]) or {}
+except Exception:
+    d = {}
+print(d.get("cpu", 60), d.get("gpu", 80), d.get("boost", 0))
+PY
+)
+        set -- $cfgline
+        apply_limits "$key" "${1:-60}" "${2:-80}" "${3:-0}"
+        ;;
     brightness)
         v="${2:-}"
         case "$v" in
@@ -150,6 +268,6 @@ case "$cmd" in
         echo "rtc=$(read_file /sys/class/rtc/rtc0/time)"
         ;;
     *)
-        die "用法: $0 {status|bypass on|off|fast|limit <0-100>|profile <p>|brightness <0-100>|rtc}"
+        die "用法: $0 {status|bypass on|off|fast|limit <0-100>|profile <p>|profile-get|profile-set <p> <cpu> <gpu> <boost>|profile-restore|brightness <0-100>|rtc}"
         ;;
 esac
