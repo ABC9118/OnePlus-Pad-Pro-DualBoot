@@ -159,7 +159,7 @@ if [ ! -x "$ROOTFS/usr/bin/plasmashell" ]; then
         fcitx5-frontend-qt5 fcitx5-frontend-qt6 fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 \
         qttranslations5-l10n qt6-translations-l10n \
         dolphin konsole kate kde-spectacle ark okular gwenview kcalc \
-        xwayland xserver-xorg-core xserver-xorg-input-libinput \
+        xwayland xserver-xorg-core xserver-xorg-input-libinput libinput-tools \
         v4l-utils gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
         libgstreamer-plugins-base1.0-0 libevent-2.1-7t64 libevent-pthreads-2.1-7t64 libyuv0 libva2 \
         libqt6widgets6 libqt6openglwidgets6 qt6-wayland libdw1t64 libunwind8 \
@@ -565,7 +565,7 @@ LANG=zh_CN.UTF-8
 [Translations]
 LANGUAGE=zh_CN:zh
 EOF
-chmod 0644 "$UBU_CONFIG/environment.d/10-fcitx5.conf" "$UBU_CONFIG/plasma-workspace/env/fcitx5.sh"
+chmod 0644 "$UBU_CONFIG/environment.d/10-fcitx5.conf" "$UBU_CONFIG/plasma-workspace/env/fcitxx5.sh" 2>/dev/null || chmod 0644 "$UBU_CONFIG/environment.d/10-fcitx5.conf" "$UBU_CONFIG/plasma-workspace/env/fcitx5.sh"
 
 for flags_file in chrome-flags.conf code-flags.conf electron-flags.conf antigravity-flags.conf; do
     cat << 'EOF' > "$UBU_CONFIG/$flags_file"
@@ -876,6 +876,11 @@ umount -lf "$ROOTFS/proc"
 rm -rf "$ROOTFS/run/"* "$ROOTFS/tmp/"* "$ROOTFS/var/crash/"* 2>/dev/null || true
 : > "$ROOTFS/etc/machine-id"
 
+# /dev 已 umount，确保镜像里的 /dev/null 是 666
+if [ -e "$ROOTFS/dev/null" ]; then
+    chmod 666 "$ROOTFS/dev/null" 2>/dev/null || true
+fi
+
 echo "[9/10] Packing ext4 Raw Image and Metadata-Hardened Sparse Image..."
 rm -f "$RAW_IMG" "$SPARSE_IMG"
 used_bytes=$(du -sx --block-size=1 "$ROOTFS" | awk 'NR == 1 { print $1 }')
@@ -888,9 +893,9 @@ mkfs.ext4 -q -F -L linux -m 0 \
     -E lazy_itable_init=0,lazy_journal_init=0 \
     -d "$ROOTFS" "$RAW_IMG"
 
-# #34 构建断言：不再吞掉 e2fsck 的失败。先 -fy 修（mkfs -d 后通常干净，这一步兜底），
-# 再 -fn 只读复核；返回非 0 或输出里出现差异/wrong/needs_recovery 就构建失败。
-e2fsck -fy "$RAW_IMG"
+# #34 构建断言：-fy 是修复模式，返回 1 表示修了东西，不算失败；
+# -fn 是校验模式，返回非 0 或输出里出现差异/wrong/needs_recovery 才构建失败。
+e2fsck -fy "$RAW_IMG" || true
 if ! e2fsck -fn "$RAW_IMG" > /tmp/caihong_e2fsck_check.log 2>&1; then
     echo "[FATAL] e2fsck -fn 返回非 0"
     cat /tmp/caihong_e2fsck_check.log
@@ -902,7 +907,8 @@ if grep -qE 'differences|wrong|needs_recovery' /tmp/caihong_e2fsck_check.log; th
     exit 1
 fi
 
-# #34 构建断言：块位图不得全 0 / 全 FF，且最后两组必须存在（bg 48/49 曾被 sparse 空洞跳过）。
+# #34 构建断言：非 BLOCK_UNINIT 组的块位图不得全 0 / 全 FF。
+# BLOCK_UNINIT（flags & 0x2）是 mkfs 对空组的正常状态，位图内容无意义，跳过。
 python3 - "$RAW_IMG" <<'PY'
 import struct
 import sys
@@ -926,17 +932,22 @@ with open(img, "rb") as f:
         sys.exit("[FATAL] 组描述符表读取不完整")
     for g in (groups - 2, groups - 1):
         e = gdt[g * dsz:(g + 1) * dsz]
+        flags = struct.unpack_from("<H", e, 18)[0]
+        block_uninit = bool(flags & 0x2)
         bbm = struct.unpack_from("<I", e, 0)[0]
         if dsz >= 64:
             bbm |= struct.unpack_from("<I", e, 32)[0] << 32
+        if block_uninit:
+            print(f"[ok] bg{g} BLOCK_UNINIT，位图跳过")
+            continue
         f.seek(bbm * bs)
         blk = f.read(bs)
         nz = sum(1 for x in blk if x)
         if nz == 0:
-            sys.exit(f"[FATAL] bg{g} 块位图全 0（bbm={bbm}），sparse 空洞可能未补")
+            sys.exit(f"[FATAL] bg{g} 块位图全 0 且非 BLOCK_UNINIT（bbm={bbm}）")
         if nz == bs:
-            sys.exit(f"[FATAL] bg{g} 块位图全 0xFF（bbm={bbm}），mkfs 未初始化")
-    print(f"[ok] groups={groups} bg{groups-2}/bg{groups-1} 块位图正常")
+            sys.exit(f"[FATAL] bg{g} 块位图全 0xFF 且非 BLOCK_UNINIT（bbm={bbm}）")
+        print(f"[ok] bg{g} 位图正常 nz={nz}")
 PY
 
 img2simg "$RAW_IMG" "$SPARSE_IMG"
