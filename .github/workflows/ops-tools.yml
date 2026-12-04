@@ -1,6 +1,6 @@
 # 运维工具箱：往 ops/ops.cmd 写一行命令并 push 即触发
 #
-#   log <run_id>          取跑失败的 step 日志（尾部 400 行）→ ops/logs/<run_id>.log
+#   log <run_id>          取跑失败的 step 日志（尾部 420 行）→ ops/logs/<run_id>.log
 #   panel <url>           从 url 拉一份 caihong-control-center 覆盖入仓（大文件只能这么搬）
 #
 # 为什么要这个：沙箱侧没有 GitHub 凭据，网页日志要登录才能看，
@@ -33,10 +33,9 @@ jobs:
         id: c
         run: |
           set -euo pipefail
-          CMD="$(head -1 ops/ops.cmd | tr -d '\r')"
-          ARG="$(sed -n '2p' ops/ops.cmd | tr -d '\r')$"
-          echo "cmd=$CMD"
-          echo "arg=$ARG"
+          CMD="$(sed -n '1p' ops/ops.cmd | tr -d '\r' | tr -d '[:space:]')"
+          ARG="$(sed -n '2p' ops/ops.cmd | tr -d '\r')"
+          echo "cmd=[$CMD] arg=[$ARG]"
           echo "cmd=$CMD" >> "$GITHUB_OUTPUT"
           echo "arg=$ARG" >> "$GITHUB_OUTPUT"
 
@@ -57,7 +56,7 @@ jobs:
           fi
           wc -l /tmp/full.log || true
           {
-            echo "# run $RID $(date -u +%FT%TZ)  lines=$(wc -l < /tmp/full.log)"
+            echo "# run $RID $(date -u +%FT%TZ) lines=$(wc -l < /tmp/full.log)"
             echo
             if [ "$(wc -l < /tmp/full.log)" -gt 500 ]; then
               head -20 /tmp/full.log
