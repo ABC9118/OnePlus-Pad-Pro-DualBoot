@@ -1,6 +1,10 @@
 package com.caihong.switcher.data
 
 import android.content.Context
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /** 槽里装的是哪个系统。 */
 enum class SlotRole(val label: String) {
@@ -17,12 +21,6 @@ enum class SlotRole(val label: String) {
  * 那是 msm8996 时代 XBL 放两个 UFS boot LUN 的机制，新平台上会把 bBootLunEn 指错，
  * 设备直接落 fastboot，只能 9008。本机 bootctrl HAL 也不完整。
  *
- * 现在的做法：
- *   切 Linux → 备份 boot_a/dtbo_a 到 /sdcard/caihong/，Linux boot 写到 boot_a，
- *              dtbo_a 整块写零（等价 fastboot erase dtbo_a），重启。
- *   切回 Android → 在 Linux 侧用 /bootstore/ 的备份刷回，由 caihong-slot 负责，
- *              本 App 不做。
- *
  * 镜像路径：
  *   /sdcard/caihong/boot_linux.img      用户选的 Linux boot
  *   /sdcard/caihong/boot_android.img    Android boot_a 备份
@@ -32,6 +30,8 @@ class SlotManager(
     context: Context,
     private val statsReader: DeviceStatsReader,
 ) {
+    private val appContext = context.applicationContext
+
     companion object {
         const val IMAGE_DIR = "/sdcard/caihong"
         const val LINUX_IMAGE = "$IMAGE_DIR/boot_linux.img"
@@ -124,7 +124,7 @@ class SlotManager(
         val imgSize = RootShell.runRoot("stat -c %s " + LINUX_IMAGE).stdout.trim().toLongOrNull() ?: 0L
         if (imgSize <= 0L) {
             return SwitchOutcome.Failure(
-                "没找到 $LINUX_IMAGE\n请先点「选择 Linux boot 镜像」把 caihong-boot-linux.img 放进来",
+                "没找到 $LINUX_IMAGE\n请先在 App 首次启动时选择 caihong-boot-linux.img",
             )
         }
 
@@ -221,6 +221,39 @@ class SlotManager(
                     "备份：$ANDROID_BOOT_BACKUP（$backupInfo），请记得拷到 /bootstore/。"
             },
         )
+    }
+
+    /**
+     * 把用户通过文件选择器选中的 img 拷到 /sdcard/caihong/boot_linux.img。
+     * 走 App cache + root cp：分区存储下 App 自己写不了 /sdcard/caihong，root 可以。
+     */
+    suspend fun importLinuxImage(uri: Uri): Result<Long> = withContext(Dispatchers.IO) {
+        val cacheFile = File(appContext.cacheDir, "boot_linux_import.img")
+        try {
+            val input = appContext.contentResolver.openInputStream(uri)
+                ?: return@withContext Result.failure(IllegalStateException("打不开选中的文件"))
+            input.use { src -> cacheFile.outputStream().use { out -> src.copyTo(out, 1 shl 20) } }
+            val localSize = cacheFile.length()
+            if (localSize <= 0L) {
+                cacheFile.delete()
+                return@withContext Result.failure(IllegalStateException("选中文件为空"))
+            }
+            val res = RootShell.runRootLong(
+                "mkdir -p " + IMAGE_DIR +
+                    " && cp " + RootShell.quoteArg(cacheFile.absolutePath) + " " + LINUX_IMAGE +
+                    " && sync && stat -c %s " + LINUX_IMAGE,
+            )
+            cacheFile.delete()
+            val copied = res.stdout.trim().toLongOrNull() ?: 0L
+            if (!res.isSuccess || copied <= 0L) {
+                Result.failure(IllegalStateException("拷贝到 $LINUX_IMAGE 失败：" + res.combinedOutput))
+            } else {
+                Result.success(copied)
+            }
+        } catch (t: Throwable) {
+            cacheFile.delete()
+            Result.failure(t)
+        }
     }
 
     suspend fun rebootNow(): ShellResult {
