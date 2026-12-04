@@ -1,7 +1,9 @@
 package com.caihong.switcher
 
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -19,23 +21,19 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.caihong.switcher.data.DeviceStatsReader
+import com.caihong.switcher.data.BootFlasher
+import com.caihong.switcher.data.FlashOutcome
+import com.caihong.switcher.data.FlashState
 import com.caihong.switcher.data.Formatters
-import com.caihong.switcher.data.SlotId
-import com.caihong.switcher.data.SlotManager
-import com.caihong.switcher.data.SwitchOutcome
-import com.caihong.switcher.ui.SwitcherScreen
-import com.caihong.switcher.ui.UiState
+import com.caihong.switcher.ui.BootSwapScreen
 import com.caihong.switcher.ui.theme.CaihongSwitcherTheme
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val statsReader = DeviceStatsReader(applicationContext)
-        val slotManager = SlotManager(applicationContext, statsReader)
+        val flasher = BootFlasher(applicationContext)
 
         setContent {
             val systemDark = isSystemInDarkTheme()
@@ -61,136 +59,105 @@ class MainActivity : ComponentActivity() {
             CaihongSwitcherTheme(darkTheme = isDark) {
                 val scope = rememberCoroutineScope()
                 val lifecycleOwner = LocalLifecycleOwner.current
-                var uiState by remember {
-                    mutableStateOf(
-                        UiState(
-                            batteryInfo = statsReader.readBatteryInfo(),
-                            storageMemory = statsReader.readStorageMemory(null),
-                        ),
-                    )
+
+                var state by remember { mutableStateOf(FlashState()) }
+                var isBusy by remember { mutableStateOf(false) }
+                var busyLabel by remember { mutableStateOf("处理中…") }
+                var banner by remember { mutableStateOf<String?>(null) }
+                var bannerIsError by remember { mutableStateOf(false) }
+
+                suspend fun refresh() {
+                    state = flasher.inspect()
                 }
 
-                suspend fun refreshAll() {
-                    uiState = uiState.copy(isRefreshing = true)
-                    val devInfo = statsReader.readDeviceInfo()
-                    val (bootState, linuxBytes) = slotManager.inspect()
-                    val battery = statsReader.readBatteryInfo()
-                    val storage = statsReader.readStorageMemory(linuxBytes)
-                    uiState = uiState.copy(
-                        bootState = bootState,
-                        deviceInfo = devInfo,
-                        batteryInfo = battery,
-                        storageMemory = storage,
-                        isRefreshing = false,
-                    )
-                }
+                // 只查询文件名，用来在界面上显示「已选择 xxx.img」；不再自动弹选择器。
+                fun displayNameOf(uri: Uri): String? = runCatching {
+                    contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+                    }
+                }.getOrNull()
 
                 val pickImageLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument(),
                 ) { uri ->
                     if (uri == null) return@rememberLauncherForActivityResult
                     scope.launch {
-                        uiState = uiState.copy(isSwitching = true, bannerMessage = null)
-                        val result = slotManager.importLinuxImage(uri)
-                        uiState = if (result.isSuccess) {
-                            uiState.copy(
-                                isSwitching = false,
-                                bannerMessage = "已导入 Linux boot 镜像（" +
-                                    Formatters.formatBytes(result.getOrNull()) + "），可以点下方按钮写入 boot_a 了",
-                                bannerIsError = false,
-                            )
+                        isBusy = true
+                        busyLabel = "正在拷贝镜像…"
+                        banner = null
+                        val name = displayNameOf(uri)
+                        val result = flasher.importImage(uri, name)
+                        isBusy = false
+                        busyLabel = "处理中…"
+                        banner = if (result.isSuccess) {
+                            val picked = result.getOrThrow()
+                            "已选择 ${picked.name}（${Formatters.formatBytes(picked.bytes)}）。" +
+                                "\n现在可以点「重启到 Linux」，确认后才会写入 boot_a。"
                         } else {
-                            uiState.copy(
-                                isSwitching = false,
-                                bannerMessage = "导入失败：" + (result.exceptionOrNull()?.message ?: "未知错误"),
-                                bannerIsError = true,
-                            )
+                            "选择失败：" + (result.exceptionOrNull()?.message ?: "未知错误")
                         }
-                        refreshAll()
+                        bannerIsError = !result.isSuccess
+                        refresh()
                     }
                 }
 
-                var hasStartedOnce by remember { mutableStateOf(false) }
-                // 首次启动且 /sdcard/caihong/boot_linux.img 不存在时，自动弹一次文件选择器。
-                // 不在 UI 上加按钮，是为了不动 50KB 的 SwitcherScreen。
-                var autoPickAttempted by remember { mutableStateOf(false) }
-
-                LaunchedEffect(Unit) {
-                    refreshAll()
-                    hasStartedOnce = true
-                    if (!autoPickAttempted) {
-                        autoPickAttempted = true
-                        if (uiState.bootState.rootAvailable && !uiState.bootState.linuxImageReady) {
-                            pickImageLauncher.launch(arrayOf("*/*"))
-                        }
-                    }
-                    while (true) {
-                        delay(2500L)
-                        uiState = uiState.copy(
-                            batteryInfo = statsReader.readBatteryInfo(),
-                            storageMemory = statsReader.readStorageMemory(uiState.storageMemory.linuxPartitionBytes),
-                        )
-                    }
-                }
+                LaunchedEffect(Unit) { refresh() }
 
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME && hasStartedOnce) {
-                            scope.launch { refreshAll() }
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            scope.launch { refresh() }
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                 }
 
-                SwitcherScreen(
-                    state = uiState,
-                    isDark = isDark,
-                    onToggleTheme = { darkOverride = !isDark },
-                    onRefresh = {
-                        scope.launch { refreshAll() }
+                BootSwapScreen(
+                    state = state,
+                    isBusy = isBusy,
+                    busyLabel = busyLabel,
+                    banner = banner,
+                    bannerIsError = bannerIsError,
+                    onPickImage = {
+                        banner = null
+                        pickImageLauncher.launch(arrayOf("*/*"))
                     },
-                    onSwitchToSlot = { target: SlotId, rebootAfter: Boolean ->
+                    onFlashAndReboot = {
                         scope.launch {
-                            uiState = uiState.copy(isSwitching = true, bannerMessage = null)
-                            when (val outcome = slotManager.switchSlot(target, rebootAfter)) {
-                                is SwitchOutcome.Success -> {
-                                    uiState = uiState.copy(
-                                        isSwitching = false,
-                                        bannerMessage = outcome.detail,
-                                        bannerIsError = false,
-                                    )
-                                    refreshAll()
+                            isBusy = true
+                            busyLabel = "正在备份并写入…"
+                            banner = null
+                            when (val outcome = flasher.flash()) {
+                                is FlashOutcome.Ok -> {
+                                    busyLabel = "正在重启…"
+                                    banner = outcome.detail + "\n\n正在重启进入 Linux…"
+                                    bannerIsError = false
+                                    val reboot = flasher.rebootNow()
+                                    if (!reboot.isSuccess) {
+                                        isBusy = false
+                                        busyLabel = "处理中…"
+                                        banner = outcome.detail + "\n\n重启失败：" + reboot.combinedOutput
+                                        bannerIsError = true
+                                    }
                                 }
 
-                                is SwitchOutcome.Failure -> {
-                                    uiState = uiState.copy(
-                                        isSwitching = false,
-                                        bannerMessage = outcome.reason,
-                                        bannerIsError = true,
-                                    )
+                                is FlashOutcome.Failed -> {
+                                    isBusy = false
+                                    busyLabel = "处理中…"
+                                    banner = outcome.reason
+                                    bannerIsError = true
+                                    refresh()
                                 }
                             }
                         }
                     },
-                    onRebootNow = {
-                        scope.launch {
-                            uiState = uiState.copy(isSwitching = true)
-                            val res = slotManager.rebootNow()
-                            if (!res.isSuccess) {
-                                uiState = uiState.copy(
-                                    isSwitching = false,
-                                    bannerMessage = "重启失败: ${res.combinedOutput}",
-                                    bannerIsError = true,
-                                )
-                            }
-                        }
-                    },
-                    onDismissBanner = {
-                        uiState = uiState.copy(bannerMessage = null)
-                    },
+                    onRefresh = { scope.launch { refresh() } },
+                    onDismissBanner = { banner = null },
                 )
             }
         }
     }
 }
+//（注：内容由AI生成）
