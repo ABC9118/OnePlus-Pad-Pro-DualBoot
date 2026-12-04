@@ -533,8 +533,10 @@ bash "$WORKSPACE/scripts/p26/verify_rootfs.sh"
 for _m in "$ROOTFS/dev/pts" "$ROOTFS/dev" "$ROOTFS/sys" "$ROOTFS/proc"; do
     [ -n "${_m:-}" ] && umount -lf "$_m" || true
 done
-if [ ! -c /dev/null ] || [ ! -w /dev/null ]; then
-    rm -f /dev/null
-    mknod -m 666 /dev/null c 1 3
-fi
+# 无条件重建：本脚本以 root 跑，[ -w /dev/null ] 对 root 恒真，
+# 所以按 -w 判断会漏修——而真正做重定向的是非 root 的 runner shell，
+# /dev/null 一旦不是 666 就会 “Permission denied”（#41/#43 都死在这）。
+rm -f /dev/null
+mknod -m 666 /dev/null c 1 3 || true
+chmod 666 /dev/null || true
 ls -l /dev/null

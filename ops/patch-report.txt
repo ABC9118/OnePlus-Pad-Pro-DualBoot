@@ -1,11 +1,11 @@
-HEAD 5a6d0fe
---- harden compress entry ---
+HEAD 1e003ef
+--- fix heal to unconditional ---
+replaced (cleanup block)
 changed: True
 --- verify ---
 bash -n pack ok
-cleanup_block=1
+unconditional_heal=1
 --- diffstat ---
- ops/patch-report.txt           | 10 +++-------
- scripts/p26/pack_and_verify.sh | 19 +++++++++++++------
- 2 files changed, 16 insertions(+), 13 deletions(-)
+ scripts/p26/pack_and_verify.sh | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
 --- result fail=0 ---
