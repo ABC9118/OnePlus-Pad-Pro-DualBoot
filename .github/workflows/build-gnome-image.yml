@@ -352,12 +352,12 @@ jobs:
             exit 1
           fi
           python3 - "$RUNNER_TEMP/rel.json" > "$D/urls.txt" <<'PY'
-import json, sys
-r = json.load(open(sys.argv[1]))
-for a in r.get("assets", []):
-    if a.get("name", "").endswith(".deb"):
-        print(a["browser_download_url"])
-PY
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          for a in r.get("assets", []):
+              if a.get("name", "").endswith(".deb"):
+                  print(a["browser_download_url"])
+          PY
           N=$(wc -l < "$D/urls.txt")
           note "deb 资产数: $N"
           if [ "$N" -lt 10 ]; then
@@ -406,7 +406,7 @@ PY
                 echo
                 echo '## 依赖解析失败（无法出镜像）'
                 echo '```'
-                grep -E '^(E:|无法定位|Unable to locate|Depends|依赖)' "$SIM" | head -30
+                grep -E '^(E:|无法定位|Unable to locate)' "$SIM" | head -30
                 echo '...'
                 tail -20 "$SIM"
                 echo '```'
@@ -446,7 +446,8 @@ PY
             echo '## 装包结果'
             echo '```'
             for p in caihong-platform caihong-gnome caihong-desktop-gnome caihong-boot caihong-ctl; do
-              printf '%-24s %s\n' "$p" "$(sudo chroot "$R" env -i PATH=/usr/bin:/bin dpkg-query -W -f='${Status}' "$p" 2>/dev/null || echo '(未装)')"
+              st=$(sudo chroot "$R" env -i PATH=/usr/bin:/bin dpkg -l "$p" 2>/dev/null | awk '$1=="ii"{print "ii " $3}')
+              printf '%-24s %s\n' "$p" "${st:-(未装)}"
             done
             echo "rootfs: $(sudo du -sh "$R" | cut -f1)"
             echo '```'
@@ -488,8 +489,8 @@ PY
           chk "dpkg 数据库保留"         "test -s $R/var/lib/dpkg/status"
 
           if [ "${{ inputs.stage }}" = "g3" ]; then
-            chk "caihong-desktop-gnome 已装" "sudo chroot $R env -i PATH=/usr/bin:/bin dpkg-query -W -f='\${Status}' caihong-desktop-gnome 2>/dev/null | grep -q 'install ok installed'"
-            chk "caihong-gnome 已装"         "sudo chroot $R env -i PATH=/usr/bin:/bin dpkg-query -W -f='\${Status}' caihong-gnome 2>/dev/null | grep -q 'install ok installed'"
+            chk "caihong-desktop-gnome 已装" "sudo chroot $R env -i PATH=/usr/bin:/bin dpkg -l caihong-desktop-gnome 2>/dev/null | grep -q '^ii'"
+            chk "caihong-gnome 已装"         "sudo chroot $R env -i PATH=/usr/bin:/bin dpkg -l caihong-gnome 2>/dev/null | grep -q '^ii'"
             chk "/etc/gdm3/custom.conf"      "test -f $R/etc/gdm3/custom.conf"
             chk "/etc/caihong/powerkey.conf" "test -f $R/etc/caihong/powerkey.conf"
             chk "dconf 00-caihong"           "test -f $R/etc/dconf/db/local.d/00-caihong"
@@ -594,7 +595,6 @@ PY
             *) echo '::error::仍有元数据块留在 FILL，真机会位图校验错'; exit 1 ;;
           esac
 
-          sudo truncate -s 0 "$RUNNER_TEMP/rootfs.sparse.img.ok" || true
           {
             echo
             echo '## sparse 产物'
@@ -648,7 +648,7 @@ PY
           NOTES="$NOTES- fstab: PARTLABEL=linux / ext4 defaults 0 1\n"
           NOTES="$NOTES- raw sha256: ${V:-见报告}\n"
           NOTES="$NOTES- 刷入后首次启动：sudo resize2fs /dev/sda15\n"
-          NOTES="$NOTES- 刷入命令见 README/ops 文档，刷同一 linux 分区，与 KDE 镜像不共存"
+          NOTES="$NOTES- 刷同一 linux 分区，与 KDE 镜像不共存"
           gh release create "$TAG" \
             "$OUT_DIR"/caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-* \
             "$OUT_DIR/SHA256SUMS.gnome" \
@@ -656,8 +656,7 @@ PY
             --title "GNOME 26.04 $STAMP" \
             --notes "$(printf '%b' "$NOTES")" \
             || { echo '::error::gh release create 失败'; exit 1; }
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
-          { echo; echo "## Release"; echo '```'; echo "tag: $TAG"; echo '```'; } >> "$REPORT"
+          { echo; echo '## Release'; echo '```'; echo "tag: $TAG"; echo '```'; } >> "$REPORT"
 
       - name: 报告入仓
         if: always()
