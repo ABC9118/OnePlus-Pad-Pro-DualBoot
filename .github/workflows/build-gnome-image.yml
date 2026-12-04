@@ -1,12 +1,11 @@
-# caihong GNOME 产线（独立于 KDE 线，不改 scripts/p26/build_rootfs.sh）
+# caihong GNOME 产线（独立于 KDE 线，不改 scripts/p26/build_rootfs.sh、不改 legacy/）
 #
-# G1（当前只实现这一段）：只勘察，不产出镜像。
-#   下载官方 26.04 LTS ARM64 桌面 ISO → 校验 sha256 → 只读挂载 →
-#   install-sources.yaml / 各层 .size / 关键二进制探测 → 写 ops/g1-report.md 并 commit 回仓。
-#   （沙箱侧看不到 Actions 日志，所以让 runner 把事实写回仓库）
+# G2：真解 squashfs → 叠中文层 → 清理 live 残留 → 断言 → 出 ext4（不装 caihong 包）。
 #
-# 已知事实：arm64 桌面 ISO 在 cdimage.ubuntu.com（releases.ubuntu.com 只有 amd64）；
-# 26.04 桌面 ISO 没有 casper/filesystem.squashfs，改成 install-sources.yaml + 多层 squashfs。
+# 依据 G1 实测（ops/g1-report.md）：26.04.1 桌面 arm64 ISO 没有 casper/filesystem.squashfs，
+# 而是 install-sources.yaml + 多层 squashfs；其中 casper/minimal.squashfs 单层就含
+# gnome-shell / gdm3 / rsync，其余 minimal.standard.* 与 minimal.<lang> 均为增量层。
+# 因此底包固定取 minimal.squashfs，中文再叠 minimal.zh.squashfs。
 name: build-gnome-image
 
 on:
@@ -16,6 +15,10 @@ on:
         description: 'Ubuntu 26.04 LTS ARM64 桌面 ISO 直链（留空用 cdimage 默认）'
         required: false
         default: ''
+      stack_standard:
+        description: '是否额外叠 minimal.standard.squashfs（完整桌面，约 +488M 压缩）'
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
@@ -27,11 +30,11 @@ concurrency:
 env:
   REF_DIR: https://cdimage.ubuntu.com/releases/26.04/release
   DEFAULT_ISO: ubuntu-26.04.1-desktop-arm64.iso
-  REPORT: ops/g1-report.md
+  REPORT: ops/g2-report.md
 
 jobs:
-  probe:
-    name: G1 只读勘察
+  build:
+    name: G2 叠层与清理
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     steps:
@@ -40,28 +43,51 @@ jobs:
           ref: feat/deb-packaging
           fetch-depth: 0
 
-      - name: 环境与磁盘
+      - name: 环境与报告头
         run: |
           set -uo pipefail
-          { echo "# G1 勘察报告 $(date -u +%FT%TZ)"; echo; echo '## 环境'; echo '```'; uname -m; nproc; free -g; df -h /; df -i /; echo '```'; } > "$REPORT"
-          cat "$REPORT"
+          {
+            echo "# G2 叠层报告 $(date -u +%FT%TZ)"
+            echo
+            echo '## 环境'
+            echo '```'
+            uname -m; nproc; free -g | head -2; df -h / | sed -n '1,2p'
+            echo '```'
+            echo
+            echo '## 叠层方案'
+            echo '```'
+            echo "base   : casper/minimal.squashfs"
+            echo "locale : casper/minimal.zh.squashfs"
+            echo "standard: ${STACK_STANDARD}"
+            echo '```'
+          } > "$REPORT"
+        env:
+          STACK_STANDARD: ${{ inputs.stack_standard }}
 
-      - name: 安装 squashfs-tools
+      - name: 安装工具
         run: |
           set -uo pipefail
           ok=0
           for i in 1 2 3; do
             if sudo apt-get -o Acquire::Retries=3 update -qq; then ok=1; break; fi
-            echo "apt update 第 $i 次失败，清索引重试"
+            echo "apt update 第 $i 次失败"
             sudo rm -rf /var/lib/apt/lists/*
             sleep $((i * 10))
           done
           [ "$ok" = 1 ] || { echo '::error::apt-get update 连续失败'; exit 1; }
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq squashfs-tools file
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq squashfs-tools rsync e2fsprogs util-linux
           command -v unsquashfs
-          { echo; echo '## 工具'; echo '```'; (unsquashfs -version 2>&1 || true) | head -2; echo '```'; } >> "$REPORT"
+          command -v rsync
+          {
+            echo
+            echo '## 工具'
+            echo '```'
+            (unsquashfs -version 2>&1 || true) | head -2
+            rsync --version 2>&1 | head -1
+            echo '```'
+          } >> "$REPORT"
 
-      - name: 解析 ISO 地址并取官方 sha256
+      - name: 解析 ISO 与官方 sha256
         id: iso
         env:
           IN_URL: ${{ inputs.iso_url }}
@@ -92,64 +118,194 @@ jobs:
           curl -fL --retry 3 --retry-delay 5 -o "$D/$NAME" "$URL"
           ls -lh "$D/$NAME"
           echo "$WANT  $D/$NAME" | sha256sum -c -
-          { echo; echo '校验：sha256 OK'; echo '```'; df -h / | sed -n '1,2p'; echo '```'; } >> "$REPORT"
+          { echo; echo 'sha256 校验通过'; echo '```'; df -h / | sed -n '1,2p'; echo '```'; } >> "$REPORT"
 
-      - name: 挂载并导出 install-sources.yaml
+      - name: 挂载 ISO
         env:
           NAME: ${{ steps.iso.outputs.name }}
         run: |
           set -euo pipefail
-          D="$RUNNER_TEMP/iso"
           sudo mkdir -p /mnt/iso
-          sudo mount -o loop,ro "$D/$NAME" /mnt/iso
-          {
-            echo; echo '## ISO 根目录'; echo '```'; ls -1 /mnt/iso; echo '```'
-            echo; echo '## .disk/info'; echo '```'; sudo cat /mnt/iso/.disk/info || true; echo '```'
-            echo; echo '## casper/ 清单'; echo '```'; sudo ls -lh /mnt/iso/casper | head -80; echo '```'
-            echo; echo '## install-sources.yaml'; echo '```yaml'
-            sudo cat /mnt/iso/casper/install-sources.yaml || echo '(缺失)'
-            echo '```'
-            echo; echo '## 各层 .size'; echo '```'
-            for f in /mnt/iso/casper/*.size; do
-              [ -f "$f" ] || continue
-              echo "$(basename "$f"): $(sudo cat "$f")"
-            done
-            echo '```'
-          } >> "$REPORT"
+          sudo mount -o loop,ro "$RUNNER_TEMP/iso/$NAME" /mnt/iso
+          sudo ls -1 /mnt/iso/casper | grep -c squashfs | xargs -I{} echo "casper squashfs 层数: {}" | tee -a "$REPORT"
 
-      - name: 逐层探测关键二进制
+      - name: 解底包并叠中文层
+        env:
+          STACK_STANDARD: ${{ inputs.stack_standard }}
+        run: |
+          set -euo pipefail
+          ROOTFS="$RUNNER_TEMP/rootfs"
+          LAYER="$RUNNER_TEMP/layer"
+          rm -rf "$ROOTFS" "$LAYER"
+          M=/mnt/iso/casper
+
+          echo "::group::unsquashfs minimal.squashfs"
+          sudo unsquashfs -no-progress -d "$ROOTFS" "$M/minimal.squashfs" > "$RUNNER_TEMP/unsq1.log" 2>&1 || { tail -30 "$RUNNER_TEMP/unsq1.log"; exit 1; }
+          tail -6 "$RUNNER_TEMP/unsq1.log"
+          echo "::endgroup::"
+
+          if [ -f "$M/minimal.zh.squashfs" ]; then
+            echo "::group::unsquashfs minimal.zh.squashfs"
+            sudo unsquashfs -no-progress -d "$LAYER/zh" "$M/minimal.zh.squashfs" > "$RUNNER_TEMP/unsq2.log" 2>&1 || { tail -30 "$RUNNER_TEMP/unsq2.log"; exit 1; }
+            tail -4 "$RUNNER_TEMP/unsq2.log"
+            sudo rsync -aHAX --numeric-ids "$LAYER/zh/" "$ROOTFS/"
+            echo "中文层已叠"
+            echo "::endgroup::"
+          else
+            echo "::warning::minimal.zh.squashfs 不存在，跳过中文层"
+          fi
+
+          if [ "$STACK_STANDARD" = "true" ]; then
+            echo "::group::unsquashfs minimal.standard.squashfs"
+            sudo unsquashfs -no-progress -d "$LAYER/std" "$M/minimal.standard.squashfs" > "$RUNNER_TEMP/unsq3.log" 2>&1 || { tail -30 "$RUNNER_TEMP/unsq3.log"; exit 1; }
+            sudo rsync -aHAX --numeric-ids "$LAYER/std/" "$ROOTFS/"
+            echo "standard 层已叠"
+            echo "::endgroup::"
+          fi
+
+          sudo du -sh "$ROOTFS" | tee -a "$REPORT"
+          df -h / | sed -n '1,2p' | tee -a "$REPORT"
+
+      - name: 立刻卸载并删除 ISO 与 squashfs
         run: |
           set -uo pipefail
-          M=/mnt/iso/casper
-          {
-            echo; echo '## 各层探测'
-            echo; echo '| 层 | 大小 | 条目数 | gnome-shell | gdm3 | rsync | 读取 |'
-            echo '| --- | --- | --- | --- | --- | --- | --- |'
-          } >> "$REPORT"
-          shopt -s nullglob
-          for f in $M/*.squashfs; do
-            b="$(basename "$f")"
-            sz="$(du -h "$f" 2>&1 | cut -f1 || true)"
-            L=/tmp/list.txt
-            : > "$L"
-            st=ok
-            if ! sudo unsquashfs -l "$f" > "$L" 2>/tmp/err.txt; then
-              st="ERR: $(head -2 /tmp/err.txt | tr '\n' ' ')"
-            fi
-            CNT=$(wc -l < "$L" 2>/dev/null || echo 0)
-            G=$(grep -cE '/usr/(bin|sbin)/gnome-shell$' "$L" 2>/dev/null || true)
-            D=$(grep -cE '/usr/(bin|sbin)/gdm3$' "$L" 2>/dev/null || true)
-            R=$(grep -cE '/usr/bin/rsync$' "$L" 2>/dev/null || true)
-            echo "$b size=$sz entries=$CNT gs=$G gdm3=$D rsync=$R $st"
-            echo "| \`$b\` | $sz | $CNT | $G | $D | $R | $st |" >> "$REPORT"
-          done
-          df -h / >> "$REPORT"
-
-      - name: 卸载并清理
-        if: always()
-        run: |
           sudo umount -lf /mnt/iso || true
-          rm -rf "$RUNNER_TEMP/iso" || true
+          rm -rf "$RUNNER_TEMP/iso" "$RUNNER_TEMP/layer" || true
+          df -h / | sed -n '1,2p' | tee -a "$REPORT"
+
+      - name: 清理 live 残留
+        run: |
+          set -uo pipefail
+          R="$RUNNER_TEMP/rootfs"
+          LOG="$RUNNER_TEMP/cleanup.log"
+          : > "$LOG"
+          note() { echo "$*" | tee -a "$LOG"; }
+
+          sudo rm -rf "$R/home/ubuntu"; note "rm /home/ubuntu"
+
+          for f in etc/passwd etc/shadow etc/group etc/gshadow; do
+            if [ -f "$R/$f" ]; then
+              sudo sed -i '/^ubuntu:/d' "$R/$f"
+              note "sed -i /^ubuntu:/d $f"
+            fi
+          done
+
+          sudo rm -rf "$R/etc/systemd/system/getty@tty1.service.d"; note "rm getty@tty1 autologin dir"
+          sudo find "$R/etc/systemd/system" -name '*autologin*' -delete 2>/dev/null || true
+
+          if [ -f "$R/etc/gdm3/custom.conf" ]; then
+            sudo sed -i '/^[[:space:]]*AutomaticLogin/d' "$R/etc/gdm3/custom.conf"
+            note "strip AutomaticLogin in gdm3/custom.conf"
+          fi
+
+          for n in ubiquity casper oem-config live-installer; do
+            sudo rm -f "$R"/etc/xdg/autostart/*"$n"*.desktop 2>/dev/null || true
+          done
+          note "rm xdg autostart live 项"
+
+          sudo rm -rf "$R/usr/lib/ubiquity" "$R/usr/share/ubiquity"
+          sudo rm -f "$R/etc/casper.conf" "$R/usr/share/initramfs-tools/hooks/casper"
+          note "rm ubiquity / casper"
+
+          echo caihong | sudo tee "$R/etc/hostname" >/dev/null
+          sudo truncate -s 0 "$R/etc/machine-id"
+          sudo mkdir -p "$R/var/lib/dbus"
+          sudo truncate -s 0 "$R/var/lib/dbus/machine-id"
+          note "hostname=caihong, machine-id 清空"
+
+          if [ -L "$R/etc/resolv.conf" ]; then
+            tgt="$(readlink "$R/etc/resolv.conf")"
+            case "$tgt" in
+              */run/systemd/resolve/*) note "resolv.conf 软链保留: $tgt" ;;
+              *) sudo rm -f "$R/etc/resolv.conf"; sudo touch "$R/etc/resolv.conf"; note "resolv.conf 软链($tgt) 换成空文件" ;;
+            esac
+          fi
+
+          printf 'PARTLABEL=linux / ext4 defaults 0 1\n' | sudo tee "$R/etc/fstab" >/dev/null
+          note "fstab 覆盖"
+
+          sudo systemctl --root="$R" set-default graphical.target 2>>"$LOG" || {
+            sudo ln -sfn /usr/lib/systemd/system/graphical.target "$R/etc/systemd/system/default.target"
+            note "systemctl --root 失败，用软链兜底"
+          }
+          sudo systemctl --root="$R" enable gdm3.service 2>>"$LOG" || note "enable gdm3 失败（稍后断言会报）"
+
+          { echo; echo '## 清理日志'; echo '```'; cat "$LOG"; echo '```'; } >> "$REPORT"
+
+      - name: 断言并写报告
+        id: assert
+        run: |
+          set -uo pipefail
+          R="$RUNNER_TEMP/rootfs"
+          FAIL=0
+          chk() {
+            if eval "$2" >/dev/null 2>&1; then echo "| $1 | PASS |" >> "$REPORT"; echo "PASS $1";
+            else echo "| $1 | **FAIL** |" >> "$REPORT"; echo "::error::$1 未通过"; FAIL=1; fi
+          }
+          {
+            echo
+            echo '## 验收判据（G2）'
+            echo
+            echo '| 判据 | 结果 |'
+            echo '| --- | --- |'
+          } >> "$REPORT"
+
+          chk "gnome-shell 存在"   "test -x $R/usr/bin/gnome-shell"
+          chk "gdm3 存在"          "test -x $R/usr/sbin/gdm3 || test -x $R/usr/bin/gdm3"
+          chk "rsync 存在"         "test -x $R/usr/bin/rsync"
+          chk "passwd 无 ubuntu"   "! grep -q '^ubuntu:' $R/etc/passwd"
+          chk "无 /etc/casper.conf" "! test -e $R/etc/casper.conf"
+          chk "machine-id 为 0 字节" "test ! -s $R/etc/machine-id"
+          chk "hostname 为 caihong"  "grep -qx caihong $R/etc/hostname"
+          chk "fstab 为 PARTLABEL=linux" "grep -qx 'PARTLABEL=linux / ext4 defaults 0 1' $R/etc/fstab"
+          chk "default.target -> graphical" "readlink -f $R/etc/systemd/system/default.target | grep -q graphical.target"
+          chk "dpkg 数据库保留"     "test -s $R/var/lib/dpkg/status"
+
+          {
+            echo
+            echo '## 树内事实'
+            echo '```'
+            echo "gnome-shell: $(ls -l $R/usr/bin/gnome-shell 2>/dev/null || echo MISSING)"
+            echo "gdm3:        $(ls -l $R/usr/sbin/gdm3 $R/usr/bin/gdm3 2>/dev/null | head -1 || echo MISSING)"
+            echo "dpkg 包数:   $(grep -c '^Package:' $R/var/lib/dpkg/status 2>/dev/null || echo 0)"
+            echo "rootfs 体积: $(sudo du -sh $R | cut -f1)"
+            echo '```'
+          } >> "$REPORT"
+
+          echo "fail=$FAIL" >> "$GITHUB_OUTPUT"
+          if [ "$FAIL" = "1" ]; then echo '::error::G2 断言未全部通过，见 ops/g2-report.md'; fi
+
+      - name: 出 ext4
+        run: |
+          set -euo pipefail
+          R="$RUNNER_TEMP/rootfs"
+          RAW="$RUNNER_TEMP/rootfs.raw"
+          USED=$(sudo du -sx --block-size=1 "$R" | awk 'NR==1{print $1}')
+          FREE=$(( USED * 25 / 100 ))
+          [ "$FREE" -lt 2147483648 ] && FREE=2147483648
+          BYTES=$(( (USED + FREE + 268435455) / 268435456 * 268435456 ))
+          truncate -s "$BYTES" "$RAW"
+          mkfs.ext4 -q -F -L linux -m 0 -E lazy_itable_init=0,lazy_journal_init=0 "$RAW"
+          sudo mkdir -p /mnt/img
+          sudo mount -o loop "$RAW" /mnt/img
+          sudo rsync -aHAX --numeric-ids "$R/" /mnt/img/
+          sync -f /mnt/img 2>/dev/null || sync
+          sudo umount /mnt/img
+          sudo e2fsck -fn "$RAW" > "$RUNNER_TEMP/fsck.log" 2>&1 || { tail -20 "$RUNNER_TEMP/fsck.log"; exit 1; }
+          LBL=$(sudo blkid -s LABEL -o value "$RAW")
+          {
+            echo
+            echo '## ext4 产物'
+            echo '```'
+            echo "USED  bytes : $USED"
+            echo "raw   bytes : $BYTES"
+            echo "raw   human : $(numfmt --to=iec "$BYTES")"
+            echo "label       : $LBL"
+            echo "e2fsck -fn  : OK"
+            echo "sha256      : $(sha256sum "$RAW" | cut -d' ' -f1)"
+            echo '```'
+          } >> "$REPORT"
+          cat "$REPORT" | tail -20
 
       - name: 报告入仓
         if: always()
@@ -160,6 +316,6 @@ jobs:
           [ -s "$REPORT" ] || echo '(报告为空)' > "$REPORT"
           git add "$REPORT"
           git diff --cached --quiet && exit 0
-          git commit -m "gnome(G1): ISO 勘察报告 $(date -u +%FT%TZ)"
+          git commit -m "gnome(G2): 叠层与清理报告 $(date -u +%FT%TZ)"
           git pull --rebase --autostash || true
           git push || true
