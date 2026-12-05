@@ -75,6 +75,18 @@ jobs:
           cd kernel/linux
           for p in ../patches/*.patch; do echo "apply $p"; git apply -3 "$p"; done
           for m in ../patches/*.mbox; do echo "am $m"; git am "$m"; done
+          # 关键：git apply -3 只改工作区、不产生提交。树一 dirty，scripts/setlocalversion
+          # 就会给 kernelrelease 追加 '+'，变成 7.3.0-xxx-dirty+；而 rootfs 里的 .ko 是
+          # 7.3.0-xxx-dirty，vermagic 不一致 → modprobe 全部 Exec format error → 只有背光。
+          git add -A .
+          if git diff --cached --quiet; then
+            echo "补丁没有产生改动，树本来就是干净的"
+          else
+            git -c user.email=ci@caihong.invalid -c user.name=caihong-ci \
+                commit -qm "ci: apply local patches for caihong build"
+            echo "本地补丁已提交，树干净，kernelrelease 不会多出 '+'"
+          fi
+          git status --porcelain | head -20
 
       - name: Check caihong devicetree
         run: |
@@ -111,6 +123,16 @@ jobs:
 
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
           make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- kernelrelease | tee ../kernelrelease.txt
+          # 硬校验：带 '+' 说明源码树不干净，产出的 Image 与 rootfs 里 .ko 的 vermagic 对不上，
+          # 刷上去必然只有背光。宁可这一步红，也不要再发出一版坏 boot。
+          KR="$(tr -d '\r\n' < ../kernelrelease.txt)"
+          case "$KR" in
+            *+)
+              echo "::error::kernelrelease 是 '$KR'，结尾带 '+'（源码树不干净）。请确认 Apply local patches 已提交补丁。"
+              exit 1
+              ;;
+          esac
+          echo "kernelrelease = $KR（无 '+'，与 rootfs 模块目录一致）"
           grep -E 'CONFIG_DRM_MSM=|CONFIG_DRM_PANEL_NOVATEK_NT36532=|CONFIG_BACKLIGHT_KTZ8866=|CONFIG_TOUCHSCREEN_NT36532E=|CONFIG_SND_SOC_AW88261=|CONFIG_SCSI_UFS_QCOM=|CONFIG_ARM64_4K_PAGES=|CONFIG_ARM64_VA_BITS=|CONFIG_RANDOMIZE_BASE=|CONFIG_MODULES=|CONFIG_LOCALVERSION=|CONFIG_LOCALVERSION_AUTO=|CONFIG_INITRAMFS_SOURCE=|CONFIG_EXTRA_FIRMWARE=' .config | tee ../config-check.txt
 
       - name: Build Image + dtbs
