@@ -114,25 +114,34 @@ jobs:
             make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- caihong_defconfig
           fi
 
-          # 关键：和设备 /lib/modules 的 vermagic 对齐，否则 rootfs 里的 .ko 全部插不进去
+          # 关键：和设备 /lib/modules 的 vermagic 对齐，否则 rootfs 里的 .ko 全部插不进去。
+          # 别用 scripts/config 传这个值：它是以 '-' 开头的（-g65fe…），会被当成命令行选项
+          # 吞掉，结果是 LOCALVERSION 空、LOCALVERSION_AUTO 还开着 → vermagic 变成
+          # 7.3.0-g<本地提交>-dirty，和 rootfs 里的模块照样对不上。直接改 .config。
           LV="${{ inputs.localversion }}"
           if [ -n "$LV" ]; then
-            ./scripts/config --file .config --set-str LOCALVERSION "$LV" --disable LOCALVERSION_AUTO
-            echo "LOCALVERSION 钉成: $LV"
+            sed -i "s|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=\"$LV\"|" .config
+            sed -i 's|^CONFIG_LOCALVERSION_AUTO=.*|# CONFIG_LOCALVERSION_AUTO is not set|' .config
+            sed -i '/^CONFIG_LOCALVERSION_AUTO=/d' .config
+            grep -q '^# CONFIG_LOCALVERSION_AUTO is not set' .config \
+              || echo '# CONFIG_LOCALVERSION_AUTO is not set' >> .config
+            echo "LOCALVERSION 写成: $LV"
           fi
 
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          echo "== .config 里和版本有关的项 =="
+          grep -E '^CONFIG_LOCALVERSION|^# CONFIG_LOCALVERSION_AUTO' .config || true
           make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- kernelrelease | tee ../kernelrelease.txt
-          # 硬校验：带 '+' 说明源码树不干净，产出的 Image 与 rootfs 里 .ko 的 vermagic 对不上，
-          # 刷上去必然只有背光。宁可这一步红，也不要再发出一版坏 boot。
+          # 硬校验：必须严格等于 7.3.0 + 输入的 LOCALVERSION。
+          # 只判结尾有没有 '+' 是不够的 —— LOCALVERSION_AUTO 漏开时会得到
+          # 7.3.0-g<sha>-dirty，字符串对不上 rootfs 模块目录，刷上去同样只有背光。
           KR="$(tr -d '\r\n' < ../kernelrelease.txt)"
-          case "$KR" in
-            *+)
-              echo "::error::kernelrelease 是 '$KR'，结尾带 '+'（源码树不干净）。请确认 Apply local patches 已提交补丁。"
-              exit 1
-              ;;
-          esac
-          echo "kernelrelease = $KR（无 '+'，与 rootfs 模块目录一致）"
+          WANT="7.3.0${LV}"
+          if [ "$KR" != "$WANT" ]; then
+            echo "::error::kernelrelease 是 '$KR'，期望 '$WANT'。Image 与 rootfs 里 .ko 的 vermagic 不一致，刷上去只有背光。"
+            exit 1
+          fi
+          echo "kernelrelease = $KR（与 rootfs 模块目录一致）"
           grep -E 'CONFIG_DRM_MSM=|CONFIG_DRM_PANEL_NOVATEK_NT36532=|CONFIG_BACKLIGHT_KTZ8866=|CONFIG_TOUCHSCREEN_NT36532E=|CONFIG_SND_SOC_AW88261=|CONFIG_SCSI_UFS_QCOM=|CONFIG_ARM64_4K_PAGES=|CONFIG_ARM64_VA_BITS=|CONFIG_RANDOMIZE_BASE=|CONFIG_MODULES=|CONFIG_LOCALVERSION=|CONFIG_LOCALVERSION_AUTO=|CONFIG_INITRAMFS_SOURCE=|CONFIG_EXTRA_FIRMWARE=' .config | tee ../config-check.txt
 
       - name: Build Image + dtbs
