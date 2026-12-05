@@ -131,14 +131,18 @@ jobs:
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
           echo "== .config 里和版本有关的项 =="
           grep -E '^CONFIG_LOCALVERSION|^# CONFIG_LOCALVERSION_AUTO' .config || true
-          make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- kernelrelease | tee ../kernelrelease.txt
+          # 光改 .config 靠不住：实测 olddefconfig 之后 LOCALVERSION_AUTO 还是会把人
+          # 拉回 -g<本地提交>-dirty。直接把 KERNELRELEASE 钉死，utsrelease.h 用的就是它，
+          # vermagic 一定等于我们给的值。
+          KR_WANT="7.3.0${LV}"
+          make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+               KERNELRELEASE="$KR_WANT" kernelrelease | tee ../kernelrelease.txt
           # 硬校验：必须严格等于 7.3.0 + 输入的 LOCALVERSION。
           # 只判结尾有没有 '+' 是不够的 —— LOCALVERSION_AUTO 漏开时会得到
           # 7.3.0-g<sha>-dirty，字符串对不上 rootfs 模块目录，刷上去同样只有背光。
           KR="$(tr -d '\r\n' < ../kernelrelease.txt)"
-          WANT="7.3.0${LV}"
-          if [ "$KR" != "$WANT" ]; then
-            echo "::error::kernelrelease 是 '$KR'，期望 '$WANT'。Image 与 rootfs 里 .ko 的 vermagic 不一致，刷上去只有背光。"
+          if [ "$KR" != "$KR_WANT" ]; then
+            echo "::error::kernelrelease 是 '$KR'，期望 '$KR_WANT'。Image 与 rootfs 里 .ko 的 vermagic 不一致，刷上去只有背光。"
             exit 1
           fi
           echo "kernelrelease = $KR（与 rootfs 模块目录一致）"
@@ -147,7 +151,12 @@ jobs:
       - name: Build Image + dtbs
         run: |
           cd kernel/linux
-          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image dtbs qcom/sm8650-oneplus-caihong.dtb
+          # 和 Configure 里同一个值：utsrelease.h 由 KERNELRELEASE 生成，vermagic 跟着它走
+          KR_WANT="7.3.0${{ inputs.localversion }}"
+          echo "编译时钉住 KERNELRELEASE=$KR_WANT"
+          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+               KERNELRELEASE="$KR_WANT" Image dtbs qcom/sm8650-oneplus-caihong.dtb
+          strings arch/arm64/boot/Image | grep -m1 -E '^7\.3\.0-' || true
 
       - name: Build modules
         if: ${{ inputs.build_modules }}
