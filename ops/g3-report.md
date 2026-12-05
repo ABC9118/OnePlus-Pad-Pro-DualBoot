@@ -1,4 +1,4 @@
-# GNOME g3 报告 2026-12-05T03:18:45Z
+# GNOME g3 报告 2026-12-05T06:15:32Z
 
 ## 环境
 ```
@@ -16,7 +16,7 @@ stage   : g3
 base    : casper/minimal.squashfs
 locale  : casper/minimal.zh.squashfs
 standard: false
-deb_tag : apt-0.20261205.3
+deb_tag : apt-0.20261205.12
 publish : true
 part    : 1900M
 ```
@@ -56,7 +56,7 @@ casper squashfs 层数: 21
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   43G  102G  30% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 699783 18829945    4% /
+/dev/root      19529728 699810 18829918    4% /
 ```
 
 ## squashfs 层
@@ -78,7 +78,7 @@ Filesystem       Inodes  IUsed    IFree IUse% Mounted on
 
 ## 叠层 zh
 ```
-用时 4s
+用时 1s
 体积 8.5G
 cp 提示行数 63
 cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-gnome-fr-base' with non-directory
@@ -98,7 +98,7 @@ rootfs: 8.5G
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   51G   94G  36% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 880413 18649315    5% /
+/dev/root      19529728 880416 18649312    5% /
 ```
 
 ## 清理日志
@@ -127,23 +127,45 @@ Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/runner/work/_temp/
 
 ## 依赖解析
 ```
+Inst eject [2.41.3-3ubuntu2] (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) []
+Inst bsdextrautils [2.41.3-3ubuntu2] (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) []
+Inst rfkill [2.41.3-3ubuntu2] (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) []
+Inst libfdisk1 [2.41.3-3ubuntu2] (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) [fdisk:arm64 ]
+Inst fdisk [2.41.3-3ubuntu2] (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) []
+Inst libblkid1 [2.41.3-3ubuntu2] (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) [util-linux:arm64 on libblkid1:arm64] [mount:arm64 on libblkid1:arm64] [libmount1:arm64 util-linux:arm64 mount:arm64 ]
+Conf libblkid1 (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) [libmount1:arm64 util-linux:arm64 mount:arm64 ]
+Inst libmount1 [2.41.3-3ubuntu2] (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) [util-linux:arm64 on libblkid1:arm64] [util-linux:arm64 on libmount1:arm64] [mount:arm64 on libblkid1:arm64] [mount:arm64 on libmount1:arm64] [util-linux:arm64 mount:arm64 ]
+Conf libmount1 (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) [util-linux:arm64 mount:arm64 ]
+Inst libsmartcols1 [2.41.3-3ubuntu2] (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) [util-linux:arm64 on libblkid1:arm64] [util-linux:arm64 on libmount1:arm64] [util-linux:arm64 on libsmartcols1:arm64] [mount:arm64 on libblkid1:arm64] [mount:arm64 on libmount1:arm64] [mount:arm64 on libsmartcols1:arm64] [util-linux:arm64 uuid-runtime:arm64 mount:arm64 ]
+Conf libsmartcols1 (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) [util-linux:arm64 uuid-runtime:arm64 mount:arm64 ]
+Inst mount [2.41.3-3ubuntu2] (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) [util-linux:arm64 on libblkid1:arm64] [util-linux:arm64 on libmount1:arm64] [util-linux:arm64 on libsmartcols1:arm64] [util-linux:arm64 uuid-runtime:arm64 ]
+Inst libuuid1 [2.41.3-3ubuntu2] (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) [util-linux:arm64 on libblkid1:arm64] [util-linux:arm64 on libmount1:arm64] [util-linux:arm64 on libsmartcols1:arm64] [util-linux:arm64 on libuuid1:arm64] [util-linux:arm64 uuid-runtime:arm64 ]
+Conf libuuid1 (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) [util-linux:arm64 uuid-runtime:arm64 ]
+Inst util-linux [2.41.3-3ubuntu2] (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) [uuid-runtime:arm64 ]
+Conf util-linux (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64]) [uuid-runtime:arm64 ]
+Inst uuid-runtime [2.41.3-3ubuntu2] (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
+Inst login [1:4.16.0-2+really2.41.3-3ubuntu2] (1:4.16.0-2+really2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
 Inst libpcre2-8-0 [10.46-1build1] (10.46-1ubuntu0.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
 Conf libpcre2-8-0 (10.46-1ubuntu0.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
-Inst caihong-audio (0.20261205.3 localhost [arm64])
-Inst caihong-platform (0.20261205.3 localhost [arm64])
-Inst caihong-boot (0.20261205.3 localhost [arm64])
-Inst caihong-kernel (7.3.0+git65fe223.20261205.3 localhost [arm64])
-Inst caihong-sensors (0.20261205.3 localhost [arm64])
+Inst bsdutils [1:2.41.3-3ubuntu2] (1:2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
+Inst caihong-audio (0.20261205.12 localhost [arm64])
+Inst liblastlog2-2 (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
+Inst util-linux-extra (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
+Inst caihong-platform (0.20261205.12 localhost [arm64])
+Inst caihong-boot (0.20261205.12 localhost [arm64])
+Inst caihong-kernel (7.3.0+git65fe223.20261205.12 localhost [arm64])
+Inst caihong-sensors (0.20261205.12 localhost [arm64])
 Inst libinput-bin [1.31.1-1ubuntu1.1] (1.31.1-1ubuntu1.2 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
 Inst libinput10 [1.31.1-1ubuntu1.1] (1.31.1-1ubuntu1.2 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
 Inst python3-libevdev (0.13.1-1 Ubuntu:26.04/resolute [all])
 Inst python3-pyudev (0.24.3+tests-0ubuntu2 Ubuntu:26.04/resolute [all])
 Inst libinput-tools (1.31.1-1ubuntu1.2 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
-Inst caihong-im (0.20261205.3 localhost [arm64])
+Inst caihong-im (0.20261205.12 localhost [arm64])
 Inst fonts-adwaita-sans (49.0+dfsg-2 Ubuntu:26.04/resolute [all])
 Inst fonts-adwaita (49.0+dfsg-2 Ubuntu:26.04/resolute [all])
 Inst gnome-session (50.1-0ubuntu0.1 Ubuntu:26.04/resolute-updates [all])
-Inst caihong-gnome (0.20261205.3 localhost [all])
+Inst python3-gi-cairo (3.56.2-1 Ubuntu:26.04/resolute [arm64])
+Inst caihong-gnome (0.20261205.12 localhost [all])
 Inst python3-pyqt6.sip (13.11.0-1build1 Ubuntu:26.04/resolute [arm64])
 Inst libb2-1 (0.98.1-1.1build2 Ubuntu:26.04/resolute [arm64])
 Inst libdouble-conversion3 (3.4.0-1 Ubuntu:26.04/resolute [arm64])
@@ -165,86 +187,64 @@ Inst libqt6gui6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
 Inst libqt6network6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
 Inst libqt6opengl6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
 Inst libqt6widgets6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
-Inst libqt6openglwidgets6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
-Inst libqt6printsupport6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
-Inst libqt6sql6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
-Inst libqt6test6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
-Inst libqt6xml6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
-Inst python3-pyqt6 (6.10.2-2build5 Ubuntu:26.04/resolute [arm64])
-Inst libqt6waylandclient6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
-Inst libqt6wlshellintegration6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
-Inst libqt6svg6 (6.10.2-2 Ubuntu:26.04/resolute [arm64])
-Inst libqt6qml6 (6.10.2+dfsg-3 Ubuntu:26.04/resolute [arm64])
-Inst libqt6qmlmodels6 (6.10.2+dfsg-3 Ubuntu:26.04/resolute [arm64])
-Inst libqt6qmlworkerscript6 (6.10.2+dfsg-3 Ubuntu:26.04/resolute [arm64])
-Inst libqt6qmlmeta6 (6.10.2+dfsg-3 Ubuntu:26.04/resolute [arm64])
-Inst libqt6quick6 (6.10.2+dfsg-3 Ubuntu:26.04/resolute [arm64])
-Inst libqt6waylandcompositor6 (6.10.2-4 Ubuntu:26.04/resolute [arm64])
-Inst qt6-wayland (6.10.2-4 Ubuntu:26.04/resolute [arm64])
-Inst caihong-tools-qt (0.20261205.3 localhost [arm64])
-Inst caihong-desktop-gnome (0.20261205.3 localhost [arm64])
-Inst caihong-fastrpc (0.20261205.3 localhost [arm64])
-Inst caihong-keyring (0.20261205.3 localhost [all])
-Inst caihong-libcamera (0.20261205.3 localhost [arm64])
-Inst caihong-vaapi (0.20261205.3 localhost [arm64])
 ```
 
 ## 装包结果
 ```
-caihong-platform         install ok installed|0.20261205.3
-caihong-gnome            install ok installed|0.20261205.3
-caihong-desktop-gnome    install ok installed|0.20261205.3
-caihong-boot             install ok installed|0.20261205.3
-caihong-tools-qt         install ok installed|0.20261205.3
-caihong-keyring          install ok installed|0.20261205.3
-caihong-libcamera        install ok installed|0.20261205.3
-caihong-vaapi            install ok installed|0.20261205.3
-caihong-fastrpc          install ok installed|0.20261205.3
-rootfs: 9.0G
+caihong-platform         install ok installed|0.20261205.12
+caihong-gnome            install ok installed|0.20261205.12
+caihong-desktop-gnome    install ok installed|0.20261205.12
+caihong-boot             install ok installed|0.20261205.12
+caihong-tools-qt         install ok installed|0.20261205.12
+caihong-keyring          install ok installed|0.20261205.12
+caihong-libcamera        install ok installed|0.20261205.12
+caihong-vaapi            install ok installed|0.20261205.12
+caihong-fastrpc          install ok installed|0.20261205.12
+rootfs: 11G
 ```
 
 ## 安装日志（尾部）
 ```
-Setting up libqt6xml6:arm64 (6.10.2+dfsg-7) ...
-Setting up libqt6sql6:arm64 (6.10.2+dfsg-7) ...
-Setting up libinput-tools (1.31.1-1ubuntu1.2) ...
-Setting up gnome-session (50.1-0ubuntu0.1) ...
-Setting up libqt6dbus6:arm64 (6.10.2+dfsg-7) ...
-Setting up caihong-im (0.20261205.3) ...
-Setting up libqt6gui6:arm64 (6.10.2+dfsg-7) ...
-Setting up libqt6network6:arm64 (6.10.2+dfsg-7) ...
-Setting up libqt6qml6:arm64 (6.10.2+dfsg-3) ...
-Setting up libqt6opengl6:arm64 (6.10.2+dfsg-7) ...
-Setting up libqt6qmlmodels6:arm64 (6.10.2+dfsg-3) ...
-Setting up libqt6widgets6:arm64 (6.10.2+dfsg-7) ...
-Setting up libqt6qmlworkerscript6:arm64 (6.10.2+dfsg-3) ...
-Setting up libqt6svg6:arm64 (6.10.2-2) ...
-Setting up libqt6waylandclient6:arm64 (6.10.2+dfsg-7) ...
-Setting up libqt6qmlmeta6:arm64 (6.10.2+dfsg-3) ...
-Setting up libqt6openglwidgets6:arm64 (6.10.2+dfsg-7) ...
-Setting up libqt6wlshellintegration6:arm64 (6.10.2+dfsg-7) ...
-Setting up libqt6printsupport6:arm64 (6.10.2+dfsg-7) ...
-Setting up python3-pyqt6 (6.10.2-2build5) ...
-Setting up libqt6quick6:arm64 (6.10.2+dfsg-3) ...
-Setting up libqt6waylandcompositor6:arm64 (6.10.2-4) ...
-Setting up qt6-wayland:arm64 (6.10.2-4) ...
-Setting up caihong-tools-qt (0.20261205.3) ...
-Processing triggers for fontconfig (2.17.1-3ubuntu1) ...
+E: Can not write log (Is /dev/pts mounted?) - posix_openpt (2: No such file or directory)
+Selecting previously unselected package google-chrome-stable.
+(Reading database ... 160427 files and directories currently installed.)
+Preparing to unpack /tmp/appdebs/chrome.deb ...
+Unpacking google-chrome-stable (158.0.8127.107-1) ...
+Selecting previously unselected package code.
+Preparing to unpack /tmp/appdebs/code.deb ...
+Unpacking code (1.149.0-1796167586) ...
+Selecting previously unselected package socat.
+Preparing to unpack .../socat_1.8.1.1-1ubuntu0.1_arm64.deb ...
+Unpacking socat (1.8.1.1-1ubuntu0.1) ...
+Setting up code (1.149.0-1796167586) ...
+Setting up google-chrome-stable (158.0.8127.107-1) ...
+update-alternatives: using /usr/bin/google-chrome-stable to provide /usr/bin/x-www-browser (x-www-browser) in auto mode
+update-alternatives: using /usr/bin/google-chrome-stable to provide /usr/bin/gnome-www-browser (gnome-www-browser) in auto mode
+update-alternatives: using /usr/bin/google-chrome-stable to provide /usr/bin/google-chrome (google-chrome) in auto mode
+Setting up socat (1.8.1.1-1ubuntu0.1) ...
 Processing triggers for desktop-file-utils (0.28-1build1) ...
-Processing triggers for hicolor-icon-theme (0.18-2build1) ...
 Processing triggers for gnome-menus (3.38.1-1ubuntu1) ...
-Processing triggers for libc-bin (2.43-2ubuntu2.3) ...
 Processing triggers for man-db (2.13.1-1build1) ...
-Processing triggers for libselinux1:arm64 (3.9-4build1) ...
-Processing triggers for libglib2.0-0t64:arm64 (2.88.0-1) ...
-Processing triggers for dbus (1.16.2-2ubuntu4) ...
-Processing triggers for install-info (7.2-5ubuntu2) ...
-Setting up caihong-gnome (0.20261205.3) ...
-Running in chroot, ignoring command 'daemon-reload'
-Setting up caihong-boot (0.20261205.3) ...
-Running in chroot, ignoring command 'daemon-reload'
-Setting up caihong-desktop-gnome (0.20261205.3) ...
-apt-get install 完成
+Processing triggers for shared-mime-info (2.4-5build3) ...
+Chrome / VSCode 安装完成
+(Reading database ... 163861 files and directories currently installed.)
+Removing flash-kernel (3.110ubuntu2.3) ...
+Purging configuration files for flash-kernel (3.110ubuntu2.3) ...
+Processing triggers for dracut (110-11) ...
+update-initramfs: Generating /boot/initrd.img-7.0.0-30-generic
+dracut[W]: Turning off host-only mode: /dev is not mounted!
+Processing triggers for man-db (2.13.1-1build1) ...
+flash-kernel 已摘除
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Package 'gnome-terminal' is not installed, so not removed
+Solving dependencies...
+0 upgraded, 0 newly installed, 0 to remove and 352 not upgraded.
+gnome-terminal 已移除
+/etc/dconf/db/local.d: 00-caihong: [org/gnome/desktop/input-sources]: xkb-options: invalid value: []: 0-2:unable to infer type
+error: failed to update at least one of the databases
+dconf update 失败
 ```
 
 ## 验收判据
@@ -279,42 +279,50 @@ apt-get install 完成
 | Adw 含 Sparkline | PASS |
 | 显示模式脚本可执行 | PASS |
 | 已无 /opt/caihong | PASS |
+| ptyxis 已装 | PASS |
+| meld 已装 | PASS |
+| Chrome 已装 | PASS |
+| VSCode 已装 | PASS |
+| 默认终端为 ptyxis | PASS |
+| 无 google apt 源残留 | PASS |
+| 无 microsoft apt 源残留 | PASS |
+| 无 flash-kernel | PASS |
 
 ## 树内事实
 ```
 gnome-shell: -rwxr-xr-x 1 root root 68360 Jul 30 08:18 /home/runner/work/_temp/rootfs/usr/bin/gnome-shell
 gdm3:        -rwxr-xr-x 1 root root 396056 Jun 22 16:05 /home/runner/work/_temp/rootfs/usr/sbin/gdm3
 ubuntu 条目: ubuntu:x:1000:1000::/home/ubuntu:/bin/bash
-shadow 条目: ubuntu:$y$j9T$k7YowHuZe5N3htqGv1HH5/$TXCoZQv/dARZNyjmWTFmbQDpcDDLYsxdUv29Rbba0U3
-dpkg 包数:   1553
-rootfs 体积: 9.0G
+shadow 条目: ubuntu:$y$j9T$ZSwBeidbzlX4aj/pgfLkS.$LmsBkZHhYxOqfZ6pQIXlAHtM0B3cM8L/yzqInz0TKU6
+dpkg 包数:   1562
+rootfs 体积: 11G
 ```
 
 ## sparse 产物
 ```
-USED  bytes : 9637371904
+USED  bytes : 11158544384
 raw   bytes : 32212254720
 raw   human : 30G
 label       : linux
-sparse      : 9.5G
-sha256(raw) : 2558b35b088d111e5e135efc86611a50ae9f9056de9ec739387fd40429735b8f
-harden 1    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 33 non-RAW chunks (154837 metadata blocks -> CHUNK_RAW), chunks 787 -> 800, size=9647.1 MiB
-harden 2    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 0 non-RAW chunks (0 metadata blocks -> CHUNK_RAW), chunks 800 -> 800, size=9647.1 MiB
+sparse      : 11G
+sha256(raw) : 74bde502fac27b504365a8f271451c63c986c4808e383f981c0d3f2c1938404c
+harden 1    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 34 non-RAW chunks (154577 metadata blocks -> CHUNK_RAW), chunks 855 -> 866, size=11092.3 MiB
+harden 2    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 0 non-RAW chunks (0 metadata blocks -> CHUNK_RAW), chunks 866 -> 866, size=11092.3 MiB
 ```
 
 ## 分卷
 ```
--rw-r--r-- 1 runner runner  372 Dec  5 03:38 SHA256SUMS.gnome
--rw-r--r-- 1 runner runner 1.9G Dec  5 03:38 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
--rw-r--r-- 1 runner runner 1.9G Dec  5 03:38 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
--rw-r--r-- 1 runner runner 508M Dec  5 03:38 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+-rw-r--r-- 1 runner runner  372 Dec  5 06:39 SHA256SUMS.gnome
+-rw-r--r-- 1 runner runner 1.9G Dec  5 06:39 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+-rw-r--r-- 1 runner runner 1.9G Dec  5 06:39 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+-rw-r--r-- 1 runner runner 942M Dec  5 06:39 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
 ---
-0c09310a03bd037d137cd6e9074284c5d64ed15a03914f7adeee29b63dc599ff  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
-095e02920ee46dab2cd24e04c193d5dfc469b61b772ee6c095999285e274b4a3  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
-4ffed1e99738697978b1528cd836d865e2634932fb55ca6709d20a0d49ded059  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+dddbb377117c5107cd3b4829d94c5faf8fc3098dab3df4254ec991997c1dd6a3  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+b208bea8881cd57453345dc1b86a4881e4e9c1199e9ddaa536d0bce520f0bdad  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+f810d9b9c619cb8aaf644f9aa12f4be672db050b7f17d79d1d117973bd02cb10  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
 ```
 
 ## Release
 ```
-tag: v0.20261205-2604-gnome-033858
+tag: v0.20261205-2604-gnome-063934
 ```
