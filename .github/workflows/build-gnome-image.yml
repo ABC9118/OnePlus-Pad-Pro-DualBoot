@@ -15,6 +15,9 @@
 #   fastrpc，镜像里会缺「切换安卓」能力。必须先按 Packages 索引过滤出真实存在的包再整装。
 # - split -b 2G：GitHub Release 单资产硬上限是 2147483647 字节，2G = 2147483648 正好超 1 字节，
 #   上传报 HTTP 422 "size must be less than 2147483648"。必须用 1900M 并在上传前断言。
+# - 根分区只给 USED+25%（约 11 GiB）：真机上装完桌面应用就只剩 500 MB，而在线 resize2fs
+#   在已挂载的 / 上要 CAP_SYS_RESOURCE，实测被拒（Permission denied to resize filesystem），
+#   所以 g3 直接把文件系统做到 30 GiB，开箱即用，不再依赖首次启动扩容。
 name: build-gnome-image
 
 on:
@@ -39,7 +42,7 @@ on:
       deb_tag:
         description: 'caihong-debs 的 Release tag（g3 用）'
         required: false
-        default: 'apt-0.20261204.8'
+        default: 'apt-0.20261205.2'
       publish:
         description: 'g3 是否建 Release（true/false）'
         required: false
@@ -557,6 +560,9 @@ jobs:
             chk "dconf 00-caihong"           "test -f $R/etc/dconf/db/local.d/00-caihong"
             chk "gschema override"           "test -f $R/usr/share/glib-2.0/schemas/99_caihong-gnome.gschema.override"
             chk "caihong-ctl 含 stage"       "sudo grep -rq 'stage-status' $R/usr/local/bin/caihong-ctl 2>/dev/null || sudo grep -rq 'stage-status' $R/usr/bin/caihong-ctl 2>/dev/null"
+            chk "Adw 控制中心就位"          "test -x $R/usr/local/bin/caihong-control-center-adw"
+            chk "Adw 含 Sparkline"          "sudo grep -q 'class Sparkline' $R/usr/local/bin/caihong-control-center-adw"
+            chk "显示模式脚本可执行"        "test -x $R/usr/local/bin/caihong-display-mode"
             chk "已无 /opt/caihong"          "! test -d $R/opt/caihong"
           fi
 
@@ -618,6 +624,11 @@ jobs:
           [ "$FREE" -lt 2147483648 ] && FREE=2147483648
           ROUND=$((256 * 1024 * 1024))
           BYTES=$(( (USED + FREE + ROUND - 1) / ROUND * ROUND ))
+          # 根分区下限 30 GiB：真机上 / 只有约 11 GiB 时装完桌面就剩 500 MB，
+          # 而在线 resize2fs 在已挂载的 / 上要 CAP_SYS_RESOURCE，实测被拒，
+          # 所以直接把文件系统做到 30 GiB，开箱即用，不再依赖首次启动扩容。
+          MIN_BYTES=$(( 30 * 1024 * 1024 * 1024 ))
+          if [ "$BYTES" -lt "$MIN_BYTES" ]; then BYTES=$MIN_BYTES; fi
           echo "used=$USED free=$FREE raw=$BYTES"
 
           truncate -s "$BYTES" "$RAW"
@@ -724,8 +735,8 @@ jobs:
           NOTES="$NOTES- 账户 ubuntu/ubuntu（uid 1000，sudo 组），root/root\n"
           NOTES="$NOTES- fstab: PARTLABEL=linux / ext4 defaults 0 1\n"
           NOTES="$NOTES- raw sha256: ${V:-见报告}\n"
+          NOTES="$NOTES- 根分区 30 GiB，刷入后无需 resize2fs（只有把它写进更大的分区时才需要扩）\n"
           NOTES="$NOTES- 分卷 $PART_SIZE，合并：cat *.zst.part-* | zstd -d | simg2img - linux.img\n"
-          NOTES="$NOTES- 刷入后首次启动：sudo resize2fs /dev/sda15\n"
           NOTES="$NOTES- 刷同一 linux 分区，与 KDE 镜像不共存"
           gh release create "$TAG" \
             "$OUT_DIR"/caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-* \
