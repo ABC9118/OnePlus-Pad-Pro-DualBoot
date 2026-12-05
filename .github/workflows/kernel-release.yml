@@ -1,15 +1,19 @@
 name: kernel-release
 
 # 把 mainline-kernel 产出的 Image + dtb 打成 Android boot v2，
-# 参数完全照抄 scripts/build_kernel_snapd.sh（base/offsets/pagesize/header_version），
+# 参数照抄 scripts/build_kernel_snapd.sh（base/offsets/pagesize/header_version），
 # 然后把 boot.img 追加到 rootfs 的那个 release 里，做到「一个版本一个 release」。
 # 前提：目标 release 已存在。
+#
+# 2026-12-05 修正：aosp-mirror/platform_system_tools_mkbootimg 已经 404，
+# git clone 直接 exit 128（#1 就是这么挂的）。改为 LineageOS 镜像 → googlesource
+# → 按 sha 拉单文件 三级兜底。
 
 on:
   workflow_dispatch:
     inputs:
       rootfs_tag:
-        description: '要追加到的 release tag（如 apt-0.20261205.14）'
+        description: '要追加到的 rootfs release tag（如 v0.20261205-2604-gnome-120015）'
         required: true
       kernel_run_id:
         description: 'mainline-kernel 的 run id（留空=自动取最近一次成功的）'
@@ -47,8 +51,22 @@ jobs:
       - name: 取 mkbootimg
         run: |
           set -e
-          git clone --depth 1 https://github.com/aosp-mirror/platform_system_tools_mkbootimg.git tools/mkbootimg
-          test -f tools/mkbootimg/mkbootimg.py
+          mkdir -p tools
+          try_clone() {
+            rm -rf tools/mkbootimg
+            git clone --quiet --depth 1 "$1" tools/mkbootimg 2>/dev/null
+          }
+          if ! try_clone https://github.com/LineageOS/android_system_tools_mkbootimg.git; then
+            echo 'LineageOS 镜像拉不到，改试 googlesource'
+            if ! try_clone https://android.googlesource.com/platform/system/tools/mkbootimg; then
+              echo 'googlesource 也拉不到，按 sha 拉单文件'
+              mkdir -p tools/mkbootimg
+              curl -fsSL --retry 3 -o tools/mkbootimg/mkbootimg.py \
+                "https://raw.githubusercontent.com/LineageOS/android_system_tools_mkbootimg/808ecd09666ffe0ff5800f02af693abce56eb395/mkbootimg.py"
+            fi
+          fi
+          test -f tools/mkbootimg/mkbootimg.py || { echo '::error::mkbootimg.py 没拿到'; exit 1; }
+          python3 -c "import ast,sys; ast.parse(open('tools/mkbootimg/mkbootimg.py').read())"
 
       - name: 校验 cmdline
         run: |
@@ -119,6 +137,5 @@ jobs:
             out/kernel/Image \
             out/kernel/sm8650-oneplus-caihong.dtb \
             out/kernel/SHA256SUMS.kernel \
-            out/kernel/config-check.txt \
             --repo "${{ github.repository }}" --clobber
           echo "已追加到 https://github.com/${{ github.repository }}/releases/tag/$TAG"
