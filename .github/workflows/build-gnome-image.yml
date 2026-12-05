@@ -4,7 +4,7 @@
 # stage=g3：在 g2 基础上装 caihong 整套 deb → sparse 硬化 → 分卷 → 发布 Release。
 #
 # 解压路径（实测定论）：
-#   底包 minimal.squashfs → 内核 mount -t squashfs + rsync -rlptgoX（典型 117–126s / 8.4G / 179966 文件）
+#   底包 minimal.squashfs → 内核 mount -t squashfs + rsync -rlptgoX（典型 117-126s / 8.4G / 179966 文件）
 #   中文层 minimal.zh      → unsquashfs 解到空目录 + cp -a 合并（典型 2s / +0.1G / 63 行无害提示）
 #
 # 历史失败与根因（不要重蹈）：
@@ -42,7 +42,7 @@ on:
       deb_tag:
         description: 'caihong-debs 的 Release tag（g3 用）'
         required: false
-        default: 'apt-0.20261205.2'
+        default: 'apt-0.20261205.12'
       publish:
         description: 'g3 是否建 Release（true/false）'
         required: false
@@ -491,6 +491,76 @@ jobs:
           fi
           note "apt-get install 完成"
 
+          # ---------- 桌面应用内置 ----------
+          # 不用 snap：sandbox 看不到 /dev、/sys/class/devfreq，系统级 unit 也装不进去，
+          # 而且 arm64 的 squashfs 启动慢。Chrome 与 VSCode 官方都直接发 arm64 deb。
+          note "安装 ptyxis / meld"
+          if ! sudo chroot "$R" $CH apt-get install -y --no-install-recommends \
+                 ptyxis meld >>"$LOG" 2>&1; then
+            note "ptyxis / meld 安装失败（不致命，后面断言会拦）"
+          fi
+
+          APPDIR="$RUNNER_TEMP/appdebs"
+          mkdir -p "$APPDIR"
+          CHROME_URL="https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb"
+          CODE_URL="https://update.code.visualstudio.com/latest/linux-deb-arm64/stable"
+          curl -fsSL --retry 3 -o "$APPDIR/chrome.deb" "$CHROME_URL" \
+            || { echo '::error::Chrome deb 下载失败'; exit 1; }
+          curl -fsSL --retry 3 -L -o "$APPDIR/code.deb" "$CODE_URL" \
+            || { echo '::error::VSCode deb 下载失败'; exit 1; }
+          note "chrome.deb $(stat -c%s "$APPDIR/chrome.deb") B, code.deb $(stat -c%s "$APPDIR/code.deb") B"
+
+          sudo mkdir -p "$R/tmp/appdebs"
+          sudo cp "$APPDIR"/*.deb "$R/tmp/appdebs/"
+          if ! sudo chroot "$R" $CH apt-get install -y \
+                 /tmp/appdebs/chrome.deb /tmp/appdebs/code.deb >>"$LOG" 2>&1; then
+            {
+              echo
+              echo '## Chrome / VSCode 安装失败'
+              echo '```'
+              tail -40 "$LOG"
+              echo '```'
+            } >> "$REPORT"
+            echo '::error::Chrome / VSCode 安装失败'
+            exit 1
+          fi
+          note "Chrome / VSCode 安装完成"
+
+          # 这两个 deb 会往 sources.list.d 写自家源；真机上 apt update 会因此变慢甚至卡死。
+          # 装完就清掉，要升级时手动重装 deb。
+          sudo rm -f "$R/etc/apt/sources.list.d/google-chrome.list" \
+                     "$R/etc/apt/sources.list.d/google-chrome-beta.list" \
+                     "$R/etc/apt/sources.list.d/vscode.list" \
+                     "$R/etc/apt/trusted.gpg.d/google-chrome.gpg" \
+                     "$R/etc/apt/trusted.gpg.d/microsoft.gpg" 2>/dev/null || true
+          sudo rm -rf "$R/tmp/appdebs" 2>/dev/null || true
+
+          # flash-kernel 在非它认识的平台上 postinst 必失败，且在认出来时会去写 boot 分区。
+          # caihong 用自己的 boot 流程，直接从镜像里摘掉。
+          if sudo chroot "$R" $CH dpkg-query -W flash-kernel >/dev/null 2>&1; then
+            sudo chroot "$R" $CH dpkg --purge --force-all flash-kernel >>"$LOG" 2>&1 \
+              && note "flash-kernel 已摘除" || note "flash-kernel 摘除失败"
+          fi
+
+          # 只留一个终端。gnome-terminal 若被桌面元包硬依赖，remove 会连带卸载，所以不致命。
+          if sudo chroot "$R" $CH apt-get purge -y gnome-terminal >>"$LOG" 2>&1; then
+            note "gnome-terminal 已移除"
+          else
+            note "gnome-terminal 被元包依赖，保留（默认终端仍为 ptyxis）"
+          fi
+
+          # 默认终端指 Ptyxis：gsettings 走 dconf 系统库，x-terminal-emulator 兜底别的东西
+          sudo mkdir -p "$R/etc/dconf/db/local.d"
+          {
+            echo '[org/gnome/desktop/default-applications/terminal]'
+            echo "exec='ptyxis'"
+          } | sudo tee "$R/etc/dconf/db/local.d/10-caihong-terminal" >/dev/null
+          sudo chroot "$R" $CH dconf update >>"$LOG" 2>&1 || note "dconf update 失败"
+          if [ -x "$R/usr/bin/update-alternatives" ]; then
+            sudo chroot "$R" $CH update-alternatives --set x-terminal-emulator /usr/bin/ptyxis \
+              >>"$LOG" 2>&1 || note "x-terminal-emulator 未指向 ptyxis"
+          fi
+
           set +e
           sudo chroot "$R" $CH apt-get clean >>"$LOG" 2>&1
           sudo rm -rf "$R/var/lib/apt/lists/"* 2>/dev/null
@@ -564,6 +634,14 @@ jobs:
             chk "Adw 含 Sparkline"          "sudo grep -q 'class Sparkline' $R/usr/local/bin/caihong-control-center-adw"
             chk "显示模式脚本可执行"        "test -x $R/usr/local/bin/caihong-display-mode"
             chk "已无 /opt/caihong"          "! test -d $R/opt/caihong"
+            chk "ptyxis 已装"              "test -x $R/usr/bin/ptyxis"
+            chk "meld 已装"                "test -x $R/usr/bin/meld"
+            chk "Chrome 已装"              "sudo test -f $R/opt/google/chrome/chrome"
+            chk "VSCode 已装"              "sudo test -f $R/usr/share/code/code"
+            chk "默认终端为 ptyxis"        "test -f $R/etc/dconf/db/local.d/10-caihong-terminal"
+            chk "无 google apt 源残留"     "! test -e $R/etc/apt/sources.list.d/google-chrome.list"
+            chk "无 microsoft apt 源残留"  "! test -e $R/etc/apt/sources.list.d/vscode.list"
+            chk "无 flash-kernel"          "! test -e $R/usr/sbin/flash-kernel"
           fi
 
           {
@@ -647,6 +725,21 @@ jobs:
             grep -E 'differences|wrong|needs_recovery' "$RUNNER_TEMP/fsck-fn.log" | head -10
             exit 1
           fi
+
+          # mkfs 之后必须把文件系统修到 state=clean，否则整批镜像直接废
+          FSTATE=$(sudo dumpe2fs -h "$RAW" 2>/dev/null | sed -n 's/^Filesystem state:[[:space:]]*//p')
+          if [ "${FSTATE:-}" != "clean" ]; then
+            {
+              echo
+              echo '## 文件系统状态非 clean'
+              echo '```'
+              sudo dumpe2fs -h "$RAW" 2>/dev/null | head -25
+              echo '```'
+            } >> "$REPORT"
+            echo "::error::mkfs 后 e2fsck -fy 未修复到 clean（state=${FSTATE:-未知}）"
+            exit 1
+          fi
+          echo "[fsck] state = $FSTATE"
 
           img2simg "$RAW" "$SPARSE" || { echo '::error::img2simg 失败'; exit 1; }
 
@@ -737,7 +830,10 @@ jobs:
           NOTES="$NOTES- raw sha256: ${V:-见报告}\n"
           NOTES="$NOTES- 根分区 30 GiB，刷入后无需 resize2fs（只有把它写进更大的分区时才需要扩）\n"
           NOTES="$NOTES- 分卷 $PART_SIZE，合并：cat *.zst.part-* | zstd -d | simg2img - linux.img\n"
-          NOTES="$NOTES- 刷同一 linux 分区，与 KDE 镜像不共存"
+          NOTES="$NOTES- 刷同一 linux 分区，与 KDE 镜像不共存\n"
+          NOTES="$NOTES- 内置应用：Chrome（官方 arm64 deb）、VSCode、Ptyxis、Meld，均已去除自带 apt 源\n"
+          NOTES="$NOTES- gnome-terminal 已移除（若被元包硬依赖则保留），默认终端为 Ptyxis\n"
+          NOTES="$NOTES- 未安装 flash-kernel，启动流程走 caihong-boot"
           gh release create "$TAG" \
             "$OUT_DIR"/caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-* \
             "$OUT_DIR/SHA256SUMS.gnome" \
