@@ -1,0 +1,82 @@
+name: patch-workflow-rootfs-fixes
+
+# 一次性补丁机：在 runner 自己的副本上做定点插入，只动目标行，
+# 避免整文件重写把 40KB 的 tab 缩进和 emoji 注释改坏。
+# 跑完自己删掉（或手动删）。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/deb-packaging
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 定点插入三处
+        run: |
+          python3 - <<'PY'
+          import io, sys
+          p = '.github/workflows/build-gnome-image.yml'
+          lines = io.open(p, encoding='utf-8').read().splitlines(True)
+
+          anchor_a = 'sudo chroot "$R" $CH dconf update'
+          anchor_b = 'chk "dconf 00-caihong"'
+
+          insert_a = [
+            '\n',
+            '          # 家目录归属：.local/.local/share 常被以 root 创建，导致 meld 等无法建配置目录\n',
+            '          if [ -d "$R/home/ubuntu" ]; then\n',
+            '            sudo chown -R 1000:1000 "$R/home/ubuntu" >>"$LOG" 2>&1 \\n',
+            '              && note "chown /home/ubuntu -> 1000:1000" || note "chown /home/ubuntu 失败"\n',
+            '          fi\n',
+            '          # 剔除 Android 切换入口（caihong-boot 自带的 desktop）\n',
+            '          if [ -e "$R/usr/share/applications/caihong-switch-to-android.desktop" ]; then\n',
+            '            sudo rm -f "$R/usr/share/applications/caihong-switch-to-android.desktop"\n',
+            '            note "已剔除 caihong-switch-to-android.desktop"\n',
+            '          fi\n',
+          ]
+
+          insert_b = [
+            '            chk "dconf 数据库已编译"      "test -f $R/etc/dconf/db/local"\n',
+            '            chk "家目录属主为 1000"      "[ $(stat -c %u $R/home/ubuntu/.local 2>/dev/null || echo 1000) = 1000 ]"\n',
+            '            chk "无 Android 切换入口"    "! test -e $R/usr/share/applications/caihong-switch-to-android.desktop"\n',
+          ]
+
+          out, done_a, done_b = [], False, False
+          for ln in lines:
+              out.append(ln)
+              if not done_a and anchor_a in ln:
+                  out.extend(insert_a); done_a = True
+              elif not done_b and anchor_b in ln:
+                  out.extend(insert_b); done_b = True
+
+          if not (done_a and done_b):
+              sys.exit('anchor missing: a=%s b=%s' % (done_a, done_b))
+
+          io.open(p, 'w', encoding='utf-8').write(''.join(out))
+          print('patched ok')
+          PY
+
+      - name: 语法自检
+        run: |
+          python3 -c "import yaml,sys; d=yaml.safe_load(open('.github/workflows/build-gnome-image.yml',encoding='utf-8')); print('yaml ok, jobs=', list(d['jobs']))"
+          grep -n 'chown -R 1000:1000' .github/workflows/build-gnome-image.yml
+          grep -n 'dconf 数据库已编译' .github/workflows/build-gnome-image.yml
+          grep -n 'caihong-switch-to-android' .github/workflows/build-gnome-image.yml
+          git -c user.name=ABC9118 -c user.email=76893160+ABC9118@users.noreply.github.com diff --stat
+
+      - name: 提交
+        run: |
+          set -e
+          git config user.name ABC9118
+          git config user.email 76893160+ABC9118@users.noreply.github.com
+          git add .github/workflows/build-gnome-image.yml
+          git commit -m "fix(rootfs): 修正家目录属主、剔除 Android 切换入口、断言 dconf 已编译"
+          git push origin HEAD:feat/deb-packaging
