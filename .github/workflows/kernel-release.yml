@@ -1,0 +1,124 @@
+name: kernel-release
+
+# 把 mainline-kernel 产出的 Image + dtb 打成 Android boot v2，
+# 参数完全照抄 scripts/build_kernel_snapd.sh（base/offsets/pagesize/header_version），
+# 然后把 boot.img 追加到 rootfs 的那个 release 里，做到「一个版本一个 release」。
+# 前提：目标 release 已存在。
+
+on:
+  workflow_dispatch:
+    inputs:
+      rootfs_tag:
+        description: '要追加到的 release tag（如 apt-0.20261205.14）'
+        required: true
+      kernel_run_id:
+        description: 'mainline-kernel 的 run id（留空=自动取最近一次成功的）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 取内核 artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          RID="${{ inputs.kernel_run_id }}"
+          if [ -z "$RID" ]; then
+            RID=$(gh run list --repo "${{ github.repository }}" --workflow mainline-kernel.yml \
+              --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          fi
+          test -n "$RID" || { echo '::error::找不到成功的 mainline-kernel run'; exit 1; }
+          echo "kernel run = $RID" | tee kernel-run.txt
+          gh run download "$RID" --repo "${{ github.repository }}" -n caihong-mainline -D out/kernel
+          ls -lh out/kernel
+          test -f out/kernel/Image || { echo '::error::artifact 里没有 Image'; exit 1; }
+          test -f out/kernel/sm8650-oneplus-caihong.dtb || { echo '::error::artifact 里没有 caihong dtb'; exit 1; }
+
+      - name: 取 mkbootimg
+        run: |
+          set -e
+          git clone --depth 1 https://github.com/aosp-mirror/platform_system_tools_mkbootimg.git tools/mkbootimg
+          test -f tools/mkbootimg/mkbootimg.py
+
+      - name: 校验 cmdline
+        run: |
+          set -e
+          f=config/caihong-direct-root-cmdline.txt
+          if [ ! -f "$f" ]; then
+            echo '::error::缺少 config/caihong-direct-root-cmdline.txt，不能凭空造 cmdline'
+            exit 1
+          fi
+          tr -d '\r\n' < "$f" > /tmp/cmdline.txt
+          echo "cmdline: $(cat /tmp/cmdline.txt)"
+
+      - name: 打 boot.img
+        run: |
+          set -e
+          mkdir -p out/boot
+          python3 tools/mkbootimg/mkbootimg.py \
+            --kernel out/kernel/Image \
+            --dtb out/kernel/sm8650-oneplus-caihong.dtb \
+            --cmdline "$(cat /tmp/cmdline.txt)" \
+            --base 0x0 \
+            --kernel_offset 0x8000 \
+            --ramdisk_offset 0x1000000 \
+            --second_offset 0xf00000 \
+            --tags_offset 0x100 \
+            --dtb_offset 0x4000000 \
+            --pagesize 4096 \
+            --header_version 2 \
+            --os_version 16.0.0 \
+            --os_patch_level 2026-06 \
+            --output out/boot/caihong-boot-linux.img
+          ls -lh out/boot/
+
+      - name: 生成 BOOT-INFO 与校验和
+        run: |
+          set -e
+          KINFO="$(head -1 out/kernel/build-info.txt 2>/dev/null || echo 'kernel: 未知')"
+          VERMAGIC="$(cat out/kernel/kernelrelease.txt 2>/dev/null || echo '未知')"
+          {
+            echo "kernel: $KINFO"
+            echo "kernel_run: $(cat kernel-run.txt)"
+            echo "vermagic: $VERMAGIC"
+            echo "boot_size: $(stat -c%s out/boot/caihong-boot-linux.img)"
+            echo "image_size: $(stat -c%s out/kernel/Image)"
+            echo "built_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo
+            echo "刷入（只写 boot 分区，不碰其它分区）："
+            echo "  fastboot flash boot caihong-boot-linux.img"
+            echo "生效判定（uname 不会变，因 LOCALVERSION 已钉死）："
+            echo "  ls /proc/device-tree/soc@0/spmi@c400000/pmic@0/rtc@6100/ | grep allow"
+          } > out/boot/BOOT-INFO.txt
+          cat out/boot/BOOT-INFO.txt
+          ( cd out/boot && sha256sum caihong-boot-linux.img > SHA256SUMS.boot )
+          ( cd out/kernel && sha256sum Image sm8650-oneplus-caihong.dtb > SHA256SUMS.kernel )
+
+      - name: 追加到 rootfs release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG="${{ inputs.rootfs_tag }}"
+          gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null \
+            || { echo "::error::release $TAG 不存在，rootfs 构建要先跑完"; exit 1; }
+          gh release upload "$TAG" \
+            out/boot/caihong-boot-linux.img \
+            out/boot/BOOT-INFO.txt \
+            out/boot/SHA256SUMS.boot \
+            out/kernel/Image \
+            out/kernel/sm8650-oneplus-caihong.dtb \
+            out/kernel/SHA256SUMS.kernel \
+            out/kernel/config-check.txt \
+            --repo "${{ github.repository }}" --clobber
+          echo "已追加到 https://github.com/${{ github.repository }}/releases/tag/$TAG"
