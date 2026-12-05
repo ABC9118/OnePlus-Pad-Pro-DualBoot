@@ -1,0 +1,46 @@
+# 发布说明的单一事实源
+#
+# 改这个文件并 push 到 feat/deb-packaging，就是一次发版声明：
+#   - version 为空/auto 时，版本号仍由构建自动生成（日期+序号）
+#   - fixes / changes 直接渲染成 release 正文
+#   - flash 段落原样附在正文末尾，避免再去翻文档
+#   - build-gnome-image / kernel-release 都从这里读说明
+#
+# 必填：title、summary、fixes（至少一条）、flash
+
+title: "GNOME 叠层：修复 dconf 整库失效 + 内核 120Hz 补丁上机"
+version: auto
+
+summary: |
+  这一版最关键的修复是 dconf：`00-caihong` 里的 `xkb-options=[]` 是非法写法，
+  导致 `dconf update` 整库中止、`/etc/dconf/db/local` 从未生成，
+  文件里的触摸板、区域、电源键、虚拟键盘四组键实际全部无效。改成 `@as []` 后才会真正生效。
+
+  同时本版 release 首次同时提供 rootfs 与 boot：boot.img 由 mainline-kernel 的
+  Image+dtb 按 mkbootimg 固定参数打包，追加到同一个 tag 下。
+
+fixes:
+  - "dconf: xkb-options=[] 改用 @as []，修复 /etc/dconf/db/local 永不生成（根因）"
+  - "rootfs: 剔除 caihong-switch-to-android.desktop，Android 切换入口不再出现在应用列表"
+  - "kernel: 去掉面板驱动的 MIPI_DSI_CLOCK_NON_CONTINUOUS，消除 120Hz/144Hz 细长彩条"
+  - "kernel: 板级 dts 为 rtc@6100 补 qcom,allow-set-time，hwclock -w 不再报 ENODEV"
+
+changes:
+  - "release: 新增 release/next.yml 作为发版单一事实源，改文件即声明发版"
+  - "release: 新增 kernel-release，把 Image+dtb 打成 boot.img 并追加到本 tag"
+
+flash:
+  boot: "fastboot flash boot caihong-boot-linux.img"
+  rootfs: "fastboot flash linux caihong-ubuntu26-gnome-rootfs.ext4.sparse.img"
+  verify: "fastboot fetch linux /tmp/rb.img && sha256sum /tmp/rb.img"
+  note: "boot 与 rootfs 可单独刷，互不阻塞；先刷 boot 再刷 rootfs 更省事"
+
+verify_after_boot:
+  - "ls /proc/device-tree/soc@0/spmi@c400000/pmic@0/rtc@6100/ | grep allow   # 应出现 qcom,allow-set-time"
+  - "sudo hwclock -w   # 不应再报 ioctl(RTC_SET_TIME) 失败"
+  - "120Hz 下拖窗/滚动 30 分钟无细长彩条"
+
+known_issues:
+  - "充电：PD 头可协商到 PD_PPS，但 sc8547 的 PPS 会话被反复 ECANCELED，实际停在 5V/0.3A，约 83% 后入不敷出（内核驱动问题，本版未改）"
+  - "caihong-osk 只提供顶栏按钮，不拦截输入框自动弹出（待改扩展）"
+  - "gesture-improvements 在 GNOME Shell 50 下兼容性未验证，本版未引入"
