@@ -2,7 +2,7 @@
 #
 #   log      <run_id>        本仓 run 失败 step 日志 + step 结论 → ops/logs/<run_id>.log
 #   logx     <repo> <run_id> 同上，但取任意仓库
-#   panel    <url>           从 url 拉 caihong-control-center 覆盖入仓
+#   panel    <url>           【已停用】控制中心已进 B 仓的 caihong-control-center 包
 #   patch                    跑 ops/patch.sh（打补丁 + 语法校验 + 报告入仓）
 #   build    <release_tag>   dispatch main.yml（26.04 / rootfs / deb / publish）
 #   dispatch <workflow.yml>  通用 dispatch；第 3 行起每行一个 key=value（转成 -f）
@@ -76,22 +76,15 @@ jobs:
           wc -l "$OUT"
           tail -40 "$OUT"
 
-      - name: Fetch panel file from url
+      # 2026-12-05 停用：控制中心已作为 caihong-control-center 包进 B 仓
+      # （ABC9118/caihong-debs，GTK4 + libadwaita，两个入口），本仓不再存 GUI。
+      # 这个分支以前会从外链拉文件盖 assets/control-center/，那条路是 GUI 两份实现
+      # 与旧版被回抽的根源。保留分支只为把旧习惯撞成显式错误，而不是默默往仓库里写文件。
+      - name: Panel is retired
         if: steps.c.outputs.cmd == 'panel'
-        env:
-          URL: ${{ steps.c.outputs.arg }}
         run: |
-          set -euo pipefail
-          curl -fL --retry 3 --max-time 120 -o /tmp/cc "$URL"
-          wc -c /tmp/cc
-          head -c 100 /tmp/cc; echo
-          grep -q 'class Center' /tmp/cc
-          grep -q 'caihong-ctl' /tmp/cc
-          grep -q 'class ImageDialog' /tmp/cc
-          python3 -m py_compile /tmp/cc
-          echo "py_compile ok"
-          cp /tmp/cc assets/control-center/caihong-control-center
-          chmod +x assets/control-center/caihong-control-center
+          echo "::error::panel 已停用。控制中心请改 B 仓 ABC9118/caihong-debs 的 packaging/caihong-control-center/。"
+          exit 1
 
       - name: Run patch script
         if: steps.c.outputs.cmd == 'patch'
