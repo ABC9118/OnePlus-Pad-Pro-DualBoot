@@ -41,11 +41,33 @@
 - `Replaces` / `Breaks`: `caihong-tools-qt (<< 0.20261205.20), caihong-gnome (<< 0.20261205.20)`。不写会在升级时撞文件冲突；阈值要随「最后一次从旧包删掉该文件的版本」前移。
 - 装配线回抽文件按 `.list` 归属，`map.tsv` 写错会把文件又装回旧包，**而且不报错**。
 
-## 5. 断掉的旁路
+## 5. 断掉的第一条旁路
 
-`ops-tools.yml` 的 `panel <url>` 分支曾经能从外链拉一份 GUI 覆盖 `assets/control-center/`。已停用（`4530294`），`cmd==panel` 时直接 `::error::` 退出，P6 整文件删除。`assets/control-center/` 下的文件已不再参与任何构建。
+`ops-tools.yml` 的 `panel <url>` 分支曾经能从外链拉一份 GUI 覆盖 `assets/control-center/`。已停用（`4530294`），`cmd==panel` 时直接 `::error::` 退出，P6 整文件删除。
 
-## 6. 验收（无需重刷镜像）
+但 `assets/control-center/` 的文件仍然存在，并且还被装配脚本使用（见第 6 节）。
+
+## 6. 尚未断的第二条旁路（KDE legacy 线）
+
+`scripts/p26/pack_and_verify.sh` 与 `scripts/legacy/fast_pack_and_verify.sh` 里仍有：
+
+```sh
+install -m 0755 "$WORKSPACE/assets/control-center/caihong-control-center" "$ROOTFS/usr/local/bin/caihong-control-center"
+install -m 0644 "$WORKSPACE/assets/control-center/caihong-control-center.desktop" ...
+install -m 0755 "$WORKSPACE/assets/control-center/caihong-ctl" "$ROOTFS/usr/local/bin/caihong-ctl"
+install -m 0644 "$WORKSPACE/assets/control-center/50-caihong-ctl.rules" ...
+```
+
+也就是说：**KDE 走 `rootfs_engine=legacy` 时，装进镜像的仍是 A 仓 `assets/control-center/` 的旧副本**，不是 B 仓的 `caihong-control-center` 包。GNOME 线与 `rootfs_engine=deb` 不受影响。
+
+修法两个方向，都会改变 rootfs 字节，需要单独立项验证：
+
+1. legacy 脚本改成「不装 GUI，要求 rootfs 里已有 caihong-control-center deb」——即 KDE 线必须用 `rootfs_engine=deb`。
+2. 保留 legacy 路径，但让 `assets/control-center/` 的文件由 B 仓包内容生成，保证两边字节一致。
+
+推荐 1：少一份副本，代价是 legacy 路径的可用性要靠 `deb` 引擎保证。
+
+## 7. 验收（无需重刷镜像）
 
 ```bash
 sudo apt install --only-upgrade caihong-control-center caihong-gnome

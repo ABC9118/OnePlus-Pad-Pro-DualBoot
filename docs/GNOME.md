@@ -32,11 +32,11 @@ tag 规则：`v0.<YYYYMMDD>-2604-gnome-<HHMMSS>`，例如 `v0.20261205-2604-gnom
 |---|---|---|
 | workflow | `build-gnome-image.yml` | `main.yml` |
 | rootfs 装配 | 固定两步（g2 装配、g3 上包），只出 26.04 | `rootfs_engine` 可选 `legacy`(旧单体脚本) / `deb`(dpkg 装配)，支持 24.04 / 26.04 |
-| 桌面包 | `caihong-gnome`（含 `etc/gdm3`、`etc/dconf`、`usr/share/gnome-shell`） | `caihong-kde`（含 `etc/sddm.conf.d`、Plasma 相关） |
-| 登录管理器 | GDM（`caihong-gnome` 的 `etc/gdm3`） | SDDM |
+| 桌面包 | `caihong-gnome`：tree 里只有 `etc/caihong`、`etc/dconf`、`etc/xdg`、`usr/share/gnome-shell`、`usr/share/glib-2.0/schemas`；`/etc/gdm3` 只在 `map.tsv` 里声明归属，文件本身由镜像自带 | `caihong-kde`（含 `etc/sddm.conf.d`、Plasma 相关） |
+| 登录管理器 | GDM（镜像自带） | SDDM |
 | 发布 | 自己建 release | tag 驱动或 dispatch，`release_tag` 可指定 |
 
-两者共用：内核（`mainline-kernel.yml` → `kernel-release.yml`）、deb 装配（`caihong-debs` 的 `build-debs`）、`config/caihong-direct-root-cmdline.txt`。
+两者共用：内核（`mainline-kernel.yml` → `kernel-release.yml`）、deb 装配（`caihong-debs` 的 `build-debs`）、`config/cmdline.txt`。
 
 ## 4. 已知缺陷（截至 2026-12-06）
 
