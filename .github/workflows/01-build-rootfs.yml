@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       target: {description: '版本+桌面（2404-kde 走上游方式；2604-* 为 deb 装配）', type: choice, required: true, default: '2604-gnome', options: ['2404-kde', '2604-kde', '2604-gnome']}
-      user_name: {description: '普通用户名（仅 2604-gnome 生效；KDE 线暂固定 ubuntu）', type: string, required: false, default: 'ubuntu'}
+      user_name: {description: '普通用户名（KDE 线由 main.yml 改名，GNOME 线 useradd 直接用）', type: string, required: false, default: 'ubuntu'}
       user_password: {description: '普通用户密码（留空=ubuntu）', type: string, required: false, default: ''}
       root_password: {description: 'root 密码（留空=root）', type: string, required: false, default: ''}
       stage: {description: 'gnome：g2 只验 / g3 出包', type: choice, required: false, default: 'g3', options: [g2, g3]}
@@ -106,14 +106,11 @@ jobs:
             2604-kde) VER=26.04; ENGINE=deb ;;
             *) echo "::error::未知 target $TARGET"; exit 1 ;;
           esac
-          if [ "$USER_NAME_IN" != ubuntu ]; then
-            echo "::warning::KDE 线账户固定 ubuntu，user_name=$USER_NAME_IN 不生效（要先改 main.yml 与 build_ubuntu_kde.sh）"
-          fi
           [ -n "$USER_PW" ] || USER_PW=ubuntu
           [ -n "$ROOT_PW" ] || ROOT_PW=root
           gh workflow run main.yml --ref "$GITHUB_REF_NAME" \
             -f ubuntu_version="$VER" -f build_target=rootfs -f rootfs_engine="$ENGINE" \
-            -f kernel_mode=reuse -f debs_tag="$DEB_TAG" \
+            -f user_name="$USER_NAME_IN" -f kernel_mode=reuse -f debs_tag="$DEB_TAG" \
             -f user_password="$USER_PW" -f root_password="$ROOT_PW" \
             -f publish="$PUBLISH_IN" -f release_tag="$RELEASE_TAG"
           sleep 12
