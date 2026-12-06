@@ -53,8 +53,13 @@ on:
         type: string
         required: false
         default: ''
+      user_name:
+        description: '普通用户名（默认 ubuntu；改这个会在打镜像前把 ubuntu 改名并搬家目录）'
+        type: string
+        required: false
+        default: 'ubuntu'
       user_password:
-        description: '普通账号 ubuntu 的密码；留空 = ubuntu（⚠ 明文记录在 run 页面，建议用一次性密码，进系统后再改）'
+        description: '普通账号的密码；留空 = 与用户名同名（⚠ 明文记录在 run 页面，建议用一次性密码，进系统后再改）'
         type: string
         required: false
         default: ''
@@ -531,8 +536,10 @@ jobs:
         env:
           IN_USER_PW: ${{ inputs.user_password }}
           IN_ROOT_PW: ${{ inputs.root_password }}
+          IN_USER_NAME: ${{ inputs.user_name }}
         run: |
           set -euo pipefail
+          : "${IN_USER_NAME:=ubuntu}"
           : "${IN_USER_PW:=ubuntu}"
           : "${IN_ROOT_PW:=root}"
           for pw in "$IN_USER_PW" "$IN_ROOT_PW"; do
@@ -541,7 +548,7 @@ jobs:
               exit 1
             fi
           done
-          printf 'ubuntu:%s\nroot:%s\n' "$IN_USER_PW" "$IN_ROOT_PW" \
+          printf '%s:%s\nroot:%s\n' "$IN_USER_NAME" "$IN_USER_PW" "$IN_ROOT_PW" \
             | sudo chroot /var/cache/ubuntu_kde_build chpasswd
           echo "已写入自定义账号密码（不打印明文）"
 
@@ -551,10 +558,11 @@ jobs:
           if [ "${{ inputs.rootfs_engine }}" = "deb" ]; then
             # pack_rootfs.sh 已入库（薄入口，exec scripts/p26/pack_and_verify.sh）
             bash -n scripts/pack_rootfs.sh
-            sudo -E bash scripts/pack_rootfs.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
+            sudo -E USER_NAME="${{ inputs.user_name }}" \
+              bash scripts/pack_rootfs.sh 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
           else
             # 打包入口同样由 profile 决定：24.04 → legacy 那套，26.04 → scripts/pack_rootfs.sh
-            sudo -E ARCH_RAW=/var/cache/arch.raw.img \
+            sudo -E ARCH_RAW=/var/cache/arch.raw.img USER_NAME="${{ inputs.user_name }}" \
               bash "$PACK_ENTRY" 2>&1 | tee -a "$RUNNER_TEMP/rootfs-build.log"
           fi
 
@@ -711,4 +719,3 @@ jobs:
             deploy/rootfs/RELEASE_NOTES.md
           compression-level: 0
           retention-days: 7
-#（注：内容由AI生成）
