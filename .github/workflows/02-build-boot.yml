@@ -2,12 +2,13 @@ name: 02-build-boot
 
 # 四条产线之二：把内核 artifact 打成 Android boot v2。
 #
-# 逻辑在 scripts/prod/build_boot.sh（自 kernel-release.yml 抽出），本文件只做编排。
-# 内核版本由 config/kernel.lock 钉死、由 mainline-kernel.yml 编译；
-# 02 不重编内核，只取现成 artifact，所以入参是 run id 而不是 kernel_ref。
+# 产物底线：artifact caihong-boot 里必须有 boot.img（caihong-boot-linux.img），
+# 不是只把 Image/dtb 丢出来。脚本里已做硬断言（存在、>1M、magic=ANDROID!、
+# header_version=2），本文件再断言一次，挂了就在这里红。
 #
-# 与旧 kernel-release.yml 的关系：双轨。旧 workflow 保留到 04 跑通一次、
-# 两边 boot.img 的 sha256 相同为止。
+# 逻辑在 scripts/prod/build_boot.sh（自 kernel-release.yml 抽出），本文件只做编排。
+# 内核版本由 config/kernel.lock 钉死、由 mainline-kernel.yml 编译；02 不重编内核。
+# 顺序：打包 → 校验 → 上传 artifact → 再发版，发版失败不会连带丢 artifact。
 
 on:
   workflow_dispatch:
@@ -58,19 +59,34 @@ jobs:
             test -f "$f" || { echo "::error::缺 $f"; exit 1; }
           done
           bash -n scripts/prod/build_boot.sh
-          echo "--- boot 参数 ---"
-          grep -v '^#' config/boot-params.env | grep . || true
-          echo "--- cmdline ---"
-          tr -d '\r\n' < config/cmdline.txt; echo
-          echo "--- 内核锁 ---"
-          grep -v '^#' config/kernel.lock | grep . || true
+          echo "--- boot 参数 ---"; grep -v '^#' config/boot-params.env | grep . || true
+          echo "--- cmdline ---";   tr -d '\r\n' < config/cmdline.txt; echo
+          echo "--- 内核锁 ---";    grep -v '^#' config/kernel.lock | grep . || true
 
       - name: 打包 boot.img
         env:
           GH_TOKEN: ${{ github.token }}
           KERNEL_RUN_ID: ${{ inputs.kernel_run_id }}
-          ROOTFS_TAG: ${{ inputs.rootfs_tag }}
         run: bash scripts/prod/build_boot.sh
+
+      - name: 校验 artifact 内容（必须有 boot.img）
+        run: |
+          set -euo pipefail
+          IMG=out/boot/caihong-boot-linux.img
+          test -f "$IMG" || { echo '::error::artifact 里没有 boot.img'; exit 1; }
+          SZ=$(stat -c%s "$IMG")
+          [ "$SZ" -gt 1048576 ] || { echo "::error::boot.img 只有 $SZ 字节"; exit 1; }
+          python3 - "$IMG" <<'PY'
+          import sys
+          h = open(sys.argv[1], "rb").read(64)
+          assert h[:8] == b"ANDROID!", "magic 不是 ANDROID!"
+          hv = int.from_bytes(h[40:44], "little")
+          assert hv == 2, "header_version=%d" % hv
+          print("boot.img ok, header_version=2")
+          PY
+          echo "--- artifact 清单 ---"
+          ls -l out/boot out/kernel
+          echo "boot_img_bytes=$SZ" >> "$GITHUB_STEP_SUMMARY"
 
       - name: 上传 artifact
         uses: actions/upload-artifact@v4
@@ -85,3 +101,21 @@ jobs:
             out/kernel/SHA256SUMS.kernel
           retention-days: 30
           if-no-files-found: error
+
+      - name: 附到 rootfs release
+        if: inputs.rootfs_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROOTFS_TAG: ${{ inputs.rootfs_tag }}
+        run: |
+          set -euo pipefail
+          gh release view "$ROOTFS_TAG" >/dev/null \
+            || { echo "::error::release $ROOTFS_TAG 不存在，rootfs 构建要先跑完"; exit 1; }
+          gh release upload "$ROOTFS_TAG" \
+            out/boot/caihong-boot-linux.img \
+            out/boot/BOOT-INFO.txt \
+            out/boot/SHA256SUMS.boot \
+            out/kernel/Image \
+            out/kernel/sm8650-oneplus-caihong.dtb \
+            out/kernel/SHA256SUMS.kernel --clobber
+          echo "已追加到 https://github.com/$GITHUB_REPOSITORY/releases/tag/$ROOTFS_TAG"

@@ -2,99 +2,55 @@ name: 01-build-rootfs
 
 # 四条产线之一：出 rootfs。
 #
-# 分工：本文件只做编排（红线 ≤150 行），逻辑在 scripts/prod/ 下。
-#   gnome → scripts/prod/build_rootfs_gnome.sh
-#           （由 scripts/prod/gen_gnome_script.py 从旧 build-gnome-image.yml 逐字生成，
-#             改逻辑请改旧 workflow 后重跑生成器，别手改生成物）
-#   kde   → 尚未接入（P4.2），这里显式报错，不会静默出一份空镜像
+# 入口只有一个 target，把 Ubuntu 版本和桌面环境合在一起：
+#   2404-kde    24.04 + KDE，完全采用上游 SuJiuOvO/OnePlus-Pad-Pro-DualBoot 的方式
+#               → 转调 main.yml 的 legacy 路径（scripts/build_ubuntu_kde.sh + 旧打包入口）
+#   2604-kde    26.04 + KDE，deb 装配 → 转调 main.yml 的 deb 路径（scripts/build_rootfs.sh）
+#   2604-gnome  26.04 + GNOME，deb 装配 → scripts/prod/build_rootfs_gnome.sh
 #
-# 与旧 build-gnome-image.yml 的关系：双轨。旧 workflow 保留到 04 跑通一次、
-# 两边 sha256 逐资产相同为止。
+# 为什么 KDE 是转发而不是搬脚本：24.04 的唯一实现就是上游那套 build_ubuntu_kde.sh，
+# 搬进 scripts/prod/ 会出现两份实现；双轨期直接转发 main.yml，等 04 串跑通再收编。
+# 本文件只做编排（红线 ≤150 行）。
 
 on:
   workflow_dispatch:
     inputs:
-      desktop:
-        description: '桌面环境（kde 尚未接入）'
-        type: choice
-        required: true
-        default: gnome
-        options: [gnome, kde]
-      ubuntu_version:
-        description: 'Ubuntu 版本'
-        type: choice
-        required: true
-        default: '26.04'
-        options: ['26.04', '24.04']
-      stage:
-        description: 'g2=叠层与清理（只验）；g3=装 deb + sparse + 发布'
-        type: choice
-        required: false
-        default: g2
-        options: [g2, g3]
-      iso_url:
-        description: 'ISO 直链（留空用 cdimage 默认）'
-        type: string
-        required: false
-        default: ''
-      stack_standard:
-        description: '是否叠 minimal.standard.squashfs（完整桌面，+488M 压缩）'
-        type: boolean
-        required: false
-        default: false
-      deb_tag:
-        description: 'caihong-debs 的 Release tag（g3 用）'
-        type: string
-        required: false
-        default: ''
-      publish:
-        description: 'g3 是否建 Release'
-        type: boolean
-        required: false
-        default: true
+      target: {description: '版本+桌面（2404-kde 走上游方式；2604-* 为 deb 装配）', type: choice, required: true, default: '2604-gnome', options: ['2404-kde', '2604-kde', '2604-gnome']}
+      user_name: {description: '普通用户名（仅 2604-gnome 生效；KDE 线暂固定 ubuntu）', type: string, required: false, default: 'ubuntu'}
+      user_password: {description: '普通用户密码（留空=ubuntu）', type: string, required: false, default: ''}
+      root_password: {description: 'root 密码（留空=root）', type: string, required: false, default: ''}
+      stage: {description: 'gnome：g2 只验 / g3 出包', type: choice, required: false, default: 'g3', options: [g2, g3]}
+      iso_url: {description: 'gnome：ISO 直链（留空用 cdimage 默认）', type: string, required: false, default: ''}
+      stack_standard: {description: 'gnome：叠 minimal.standard.squashfs（完整桌面，+488M 压缩）', type: boolean, required: false, default: false}
+      deb_tag: {description: '2604：caihong-debs tag（留空=最新 apt-*）', type: string, required: false, default: ''}
+      publish: {description: '是否建 Release', type: boolean, required: false, default: true}
+      release_tag: {description: 'KDE 线：指定 Release tag（可空，必须含 -2404 或 -2604）', type: string, required: false, default: ''}
   workflow_call:
     inputs:
-      desktop:
-        type: string
-        required: false
-        default: gnome
-      ubuntu_version:
-        type: string
-        required: false
-        default: '26.04'
-      stage:
-        type: string
-        required: false
-        default: g2
-      iso_url:
-        type: string
-        required: false
-        default: ''
-      stack_standard:
-        type: boolean
-        required: false
-        default: false
-      deb_tag:
-        type: string
-        required: false
-        default: ''
-      publish:
-        type: boolean
-        required: false
-        default: true
+      target: {type: string, required: false, default: '2604-gnome'}
+      user_name: {type: string, required: false, default: 'ubuntu'}
+      user_password: {type: string, required: false, default: ''}
+      root_password: {type: string, required: false, default: ''}
+      stage: {type: string, required: false, default: 'g3'}
+      iso_url: {type: string, required: false, default: ''}
+      stack_standard: {type: boolean, required: false, default: false}
+      deb_tag: {type: string, required: false, default: ''}
+      publish: {type: boolean, required: false, default: true}
+      release_tag: {type: string, required: false, default: ''}
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
-  group: 01-build-rootfs-${{ inputs.desktop }}
+  group: 01-build-rootfs-${{ inputs.target }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: ${{ inputs.desktop }} ${{ inputs.stage }}
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 120
+    name: ${{ inputs.target }} ${{ inputs.stage }}
+    runs-on: ${{ inputs.target == '2604-gnome' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,16 +60,20 @@ jobs:
       - name: 前置断言
         run: |
           set -e
-          [ "${{ inputs.ubuntu_version }}" = "26.04" ] || {
-            echo '::error::目前只支持 26.04（24.04 走 main.yml 的旧路径）'; exit 1; }
-          [ "${{ inputs.desktop }}" = "gnome" ] || {
-            echo '::error::kde 产线还没接进 01（P4.2）。KDE 请继续用 main.yml，双轨期两套都在。'; exit 1; }
-          test -f scripts/prod/build_rootfs_gnome.sh || {
-            echo '::error::缺 scripts/prod/build_rootfs_gnome.sh'; exit 1; }
-          bash -n scripts/prod/build_rootfs_gnome.sh
-          echo "step 段数 = $(grep -c '^# step: ' scripts/prod/build_rootfs_gnome.sh)"
+          case "${{ inputs.target }}" in
+            2604-gnome)
+              test -f scripts/prod/build_rootfs_gnome.sh || {
+                echo '::error::缺 scripts/prod/build_rootfs_gnome.sh'; exit 1; }
+              bash -n scripts/prod/build_rootfs_gnome.sh
+              echo "step 段数 = $(grep -c '^# step: ' scripts/prod/build_rootfs_gnome.sh)"
+              ;;
+            2404-kde|2604-kde) : ;;
+            *) echo "::error::未知 target：${{ inputs.target }}"; exit 1 ;;
+          esac
+          echo "target=${{ inputs.target }} user=${{ inputs.user_name }} stage=${{ inputs.stage }}"
 
-      - name: 装配（调脚本）
+      - name: 2604-gnome —— deb 装配 + GNOME（调脚本）
+        if: inputs.target == '2604-gnome'
         env:
           STAGE: ${{ inputs.stage }}
           ISO_URL: ${{ inputs.iso_url }}
@@ -121,10 +81,46 @@ jobs:
           DEB_TAG: ${{ inputs.deb_tag }}
           PUBLISH: ${{ inputs.publish }}
           GH_TOKEN: ${{ github.token }}
+          USER_NAME: ${{ inputs.user_name }}
+          USER_PASS: ${{ inputs.user_password }}
+          ROOT_PASS: ${{ inputs.root_password }}
         run: |
           set -e
-          echo "stage=$STAGE desktop=${{ inputs.desktop }} version=${{ inputs.ubuntu_version }}"
           bash scripts/prod/build_rootfs_gnome.sh
+
+      - name: KDE 线 —— 转调 main.yml（2404 走上游方式，2604 走 deb 装配）
+        if: inputs.target != '2604-gnome'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+          DEB_TAG: ${{ inputs.deb_tag }}
+          USER_PW: ${{ inputs.user_password }}
+          ROOT_PW: ${{ inputs.root_password }}
+          USER_NAME_IN: ${{ inputs.user_name }}
+          PUBLISH_IN: ${{ inputs.publish }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            2404-kde) VER=24.04; ENGINE=legacy ;;
+            2604-kde) VER=26.04; ENGINE=deb ;;
+            *) echo "::error::未知 target $TARGET"; exit 1 ;;
+          esac
+          if [ "$USER_NAME_IN" != ubuntu ]; then
+            echo "::warning::KDE 线账户固定 ubuntu，user_name=$USER_NAME_IN 不生效（要先改 main.yml 与 build_ubuntu_kde.sh）"
+          fi
+          [ -n "$USER_PW" ] || USER_PW=ubuntu
+          [ -n "$ROOT_PW" ] || ROOT_PW=root
+          gh workflow run main.yml --ref "$GITHUB_REF_NAME" \
+            -f ubuntu_version="$VER" -f build_target=rootfs -f rootfs_engine="$ENGINE" \
+            -f kernel_mode=reuse -f debs_tag="$DEB_TAG" \
+            -f user_password="$USER_PW" -f root_password="$ROOT_PW" \
+            -f publish="$PUBLISH_IN" -f release_tag="$RELEASE_TAG"
+          sleep 12
+          RID="$(gh run list --workflow=main.yml --branch "$GITHUB_REF_NAME" --limit 1 \
+                 --json databaseId --jq '.[0].databaseId')"
+          echo "main.yml run id = $RID"
+          gh run watch "$RID" --exit-status || { gh run view "$RID" --log-failed | tail -120; exit 1; }
 
       - name: 报告摘要
         if: always()

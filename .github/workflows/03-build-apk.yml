@@ -1,0 +1,79 @@
+name: 03-build-apk
+
+# 四条产线之三：编 CaihongSwitcher APK。
+#
+# 逻辑在 scripts/prod/build_apk.sh（自 android-switcher.yml 抽出），本文件只做编排：
+# JDK 21 / gradle 9.3.1 / Android SDK 用官方 action 准备，其余全在脚本里。
+#
+# 与旧 android-switcher.yml 的关系：双轨。旧 workflow 保留到 04 跑通一次、
+# 两边 APK 的 sha256 相同为止（APK 带时间戳时可能不等，则以 payload 校验为准）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '附到 Release 的 tag（留空=只出 artifact）'
+        type: string
+        required: false
+        default: ''
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: 03-build-apk
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/deb-packaging
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: 前置断言
+        run: |
+          set -e
+          test -f scripts/prod/build_apk.sh || { echo '::error::缺 scripts/prod/build_apk.sh'; exit 1; }
+          bash -n scripts/prod/build_apk.sh
+          test -d android_switcher || { echo '::error::缺 android_switcher/'; exit 1; }
+          for c in caihong_slotctl.c bootctrl_impl.c gpt-utils.c ufs-bsg.c crc32.c; do
+            test -f "android_switcher/app/src/main/cpp/$c" || { echo "::error::缺 $c"; exit 1; }
+          done
+          echo "HEAD=$(git rev-parse --short HEAD)"
+
+      - name: 编译 APK（调脚本）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: bash scripts/prod/build_apk.sh
+
+      - name: 上传 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CaihongSwitcher-apk
+          path: |
+            android_switcher/CaihongSwitcher-*.apk
+            android_switcher/CaihongSwitcher-*.apk.sha256
+          retention-days: 30
+          if-no-files-found: error
