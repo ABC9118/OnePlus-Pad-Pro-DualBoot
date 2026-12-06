@@ -486,6 +486,11 @@ truncate -s "$image_bytes" "$RAW_IMG"
 # 镜像必须由内核写（mkfs → mount -o loop → rsync）：mkfs -d 用 e2fsprogs 用户态灌树，
 # 会把未初始化组的零占位位图原样留在盘上，配合事后打 sparse 补丁就容易出
 # bg 32 bad block bitmap checksum 这类事故。上游全程不碰 mkfs -d、也不打 sparse 补丁。
+# ---- 普通用户名（main.yml 的 USER_NAME；非 ubuntu 时在打镜像前改名）----
+if [ "${USER_NAME:-ubuntu}" != "ubuntu" ]; then
+    bash "$(dirname "$0")/../rename_user.sh" "$ROOTFS" "$USER_NAME"
+fi
+
 mkfs.ext4 -q -F -L linux -m 0 \
     -E lazy_itable_init=0,lazy_journal_init=0 \
     "$RAW_IMG"
