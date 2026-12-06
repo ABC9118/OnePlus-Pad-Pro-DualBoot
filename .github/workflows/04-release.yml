@@ -143,8 +143,10 @@ jobs:
             break
           done
           [ "$found" = 1 ] || { echo "::error::main.yml 最近 5 次成功 run 里都没有 KDE rootfs artifact"; exit 1; }
-          # main.yml 的 artifact 同时带 boot.img，dist/boot 已有一份，留着会触发发布脚本的资产重名
-          rm -f dist/kde/caihong-boot-linux.img dist/kde/RELEASE_NOTES.md dist/kde/SHA256SUMS
+          # main.yml 的 artifact 内层是 boot/ 与 rootfs/ 两个目录：boot.img 与 dist/boot 的那份
+          # 同名（publish 会报「资产重名」），整个 boot/ 删掉，只留 rootfs 分卷。
+          # 发布脚本自己会跳过 SHA256SUMS*/RELEASE_NOTES.md，不用管。
+          rm -rf dist/kde/boot
           ls -lh dist/kde
 
       - name: 汇总并发版（调脚本）
