@@ -91,6 +91,11 @@ case "$STAGE" in
 esac
 export REPORT
 
+# ROOTFS / M：解底包 step 里的赋值只活在子 shell，父 shell 也要有一份供后续 step 继承
+ROOTFS="$RUNNER_TEMP/rootfs"
+M=/mnt/iso/casper
+export ROOTFS M
+
 '''
 
 CASE_BLOCK = '''case "$STAGE" in
@@ -188,7 +193,10 @@ def build(src, out):
         lines.append(run.rstrip("\n"))
         lines.append(") || exit $?")
         if "iso.env" in run:
+            # iso.env 是上一 step 写在文件里的，source 出来的是 ISO_* 名字；
+            # 挂载/下载这些 step 用的是裸 NAME/URL/WANT，这里在父 shell 映射一份（subshell 继承）
             lines.append('. "$RUNNER_TEMP/iso.env"')
+            lines.append('NAME="$ISO_NAME"; URL="$ISO_RESOLVED_URL"; WANT="$ISO_SHA"; export NAME URL WANT')
         text = "\n".join(lines)
 
         if cond == "inputs.stage == 'g3'":

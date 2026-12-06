@@ -63,6 +63,11 @@ case "$STAGE" in
 esac
 export REPORT
 
+# ROOTFS / M：解底包 step 里的赋值只活在子 shell，父 shell 也要有一份供后续 step 继承
+ROOTFS="$RUNNER_TEMP/rootfs"
+M=/mnt/iso/casper
+export ROOTFS M
+
 
 # ---------------------------------------------------------------------------
 # step: 确定报告路径
@@ -157,6 +162,7 @@ echo "ISO_NAME=$NAME" >> "$RUNNER_TEMP/iso.env"
 echo "ISO_SHA=$WANT" >> "$RUNNER_TEMP/iso.env"
 ) || exit $?
 . "$RUNNER_TEMP/iso.env"
+NAME="$ISO_NAME"; URL="$ISO_RESOLVED_URL"; WANT="$ISO_SHA"; export NAME URL WANT
 
 # ---------------------------------------------------------------------------
 # step: 下载并校验 ISO
