@@ -1,0 +1,140 @@
+name: 04-release
+
+# 四条产线之四：把 01(rootfs) + 02(boot) + 03(apk) 的产物汇进同一个 Release。
+#
+# 为什么不在这里自己构建：三条产线各自已经有完整脚本、硬断言和报告，04 只做
+# 「调度 → 汇总 → 校验 → 发版」。各子产线一律 publish=false（只留 artifact），
+# 由本文件最后统一建 release —— 这样中途任何一条挂了都不会留下半个 release，
+# tag 也不会被部分资产占住。
+#
+# KDE 档：01 的 KDE 是转调 main.yml（24.04 走上游脚本，26.04 走 deb 装配），
+# 默认不跑，用 with_kde 打开。双轨期 KDE 尚未真机验证，所以它不阻塞常规发版，
+# 失败只在 04 的日志里显形，不拦 publish（publish 只等 gnome + boot + apk）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag（留空=自动 v0.<YYYYMMDD>-full）'
+        type: string
+        required: false
+        default: ''
+      user_name:
+        description: '普通用户名'
+        type: string
+        required: false
+        default: 'ubuntu'
+      user_password:
+        description: '普通用户密码（留空=ubuntu）'
+        type: string
+        required: false
+        default: ''
+      root_password:
+        description: 'root 密码（留空=root）'
+        type: string
+        required: false
+        default: ''
+      with_kde:
+        description: '同时构建 2604 KDE rootfs（未真机验证，默认关）'
+        type: boolean
+        required: false
+        default: false
+      stack_standard:
+        description: 'gnome：叠 minimal.standard.squashfs（完整桌面）'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: 04-release
+  cancel-in-progress: false
+
+jobs:
+  rootfs-gnome:
+    uses: ./.github/workflows/01-build-rootfs.yml
+    with:
+      target: 2604-gnome
+      stage: g3
+      publish: false
+      user_name: ${{ inputs.user_name }}
+      user_password: ${{ inputs.user_password }}
+      root_password: ${{ inputs.root_password }}
+      stack_standard: ${{ inputs.stack_standard }}
+
+  rootfs-kde:
+    if: inputs.with_kde
+    uses: ./.github/workflows/01-build-rootfs.yml
+    with:
+      target: 2604-kde
+      publish: false
+      user_name: ${{ inputs.user_name }}
+      user_password: ${{ inputs.user_password }}
+      root_password: ${{ inputs.root_password }}
+
+  boot:
+    uses: ./.github/workflows/02-build-boot.yml
+    with:
+      kernel_run_id: ''
+      rootfs_tag: ''
+
+  apk:
+    uses: ./.github/workflows/03-build-apk.yml
+    with:
+      release_tag: ''
+
+  publish:
+    needs: [rootfs-gnome, rootfs-kde, boot, apk]
+    if: |
+      !cancelled()
+      && needs.rootfs-gnome.result == 'success'
+      && needs.boot.result == 'success'
+      && needs.apk.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/deb-packaging
+          fetch-depth: 1
+
+      - name: 下载 GNOME rootfs
+        uses: actions/download-artifact@v4
+        with:
+          name: caihong-rootfs-gnome
+          path: dist/gnome
+
+      - name: 下载 boot
+        uses: actions/download-artifact@v4
+        with:
+          name: caihong-boot
+          path: dist/boot
+
+      - name: 下载 APK
+        uses: actions/download-artifact@v4
+        with:
+          name: CaihongSwitcher-apk
+          path: dist/apk
+
+      - name: 下载 KDE rootfs
+        if: needs.rootfs-kde.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: caihong-ubuntu*-kde-*
+          path: dist/kde
+          merge-multiple: true
+
+      - name: 汇总并发版（调脚本）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          USER_NAME: ${{ inputs.user_name }}
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.release_tag }}"
+          [ -n "$TAG" ] || TAG="v0.$(date -u +%Y%m%d)-full"
+          export RELEASE_TAG="$TAG"
+          bash scripts/prod/publish_release.sh
+          echo "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
