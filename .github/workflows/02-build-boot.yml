@@ -1,0 +1,87 @@
+name: 02-build-boot
+
+# 四条产线之二：把内核 artifact 打成 Android boot v2。
+#
+# 逻辑在 scripts/prod/build_boot.sh（自 kernel-release.yml 抽出），本文件只做编排。
+# 内核版本由 config/kernel.lock 钉死、由 mainline-kernel.yml 编译；
+# 02 不重编内核，只取现成 artifact，所以入参是 run id 而不是 kernel_ref。
+#
+# 与旧 kernel-release.yml 的关系：双轨。旧 workflow 保留到 04 跑通一次、
+# 两边 boot.img 的 sha256 相同为止。
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_run_id:
+        description: 'mainline-kernel 的 run id（留空=自动取最近一次成功的）'
+        type: string
+        required: false
+        default: ''
+      rootfs_tag:
+        description: '要追加到的 rootfs release tag（留空=只出 artifact，不发版）'
+        type: string
+        required: false
+        default: ''
+  workflow_call:
+    inputs:
+      kernel_run_id:
+        type: string
+        required: false
+        default: ''
+      rootfs_tag:
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: 02-build-boot
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/deb-packaging
+          fetch-depth: 0
+
+      - name: 前置断言
+        run: |
+          set -e
+          for f in config/boot-params.env config/cmdline.txt; do
+            test -f "$f" || { echo "::error::缺 $f"; exit 1; }
+          done
+          bash -n scripts/prod/build_boot.sh
+          echo "--- boot 参数 ---"
+          grep -v '^#' config/boot-params.env | grep . || true
+          echo "--- cmdline ---"
+          tr -d '\r\n' < config/cmdline.txt; echo
+          echo "--- 内核锁 ---"
+          grep -v '^#' config/kernel.lock | grep . || true
+
+      - name: 打包 boot.img
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KERNEL_RUN_ID: ${{ inputs.kernel_run_id }}
+          ROOTFS_TAG: ${{ inputs.rootfs_tag }}
+        run: bash scripts/prod/build_boot.sh
+
+      - name: 上传 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: caihong-boot
+          path: |
+            out/boot/caihong-boot-linux.img
+            out/boot/BOOT-INFO.txt
+            out/boot/SHA256SUMS.boot
+            out/kernel/Image
+            out/kernel/sm8650-oneplus-caihong.dtb
+            out/kernel/SHA256SUMS.kernel
+          retention-days: 30
+          if-no-files-found: error
