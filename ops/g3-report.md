@@ -1,4 +1,4 @@
-# GNOME g3 报告 2026-12-06T10:37:59Z
+# GNOME g3 报告 2026-12-06T11:16:39Z
 
 ## 环境
 ```
@@ -71,14 +71,14 @@ Filesystem       Inodes  IUsed    IFree IUse% Mounted on
 
 ## 底包
 ```
-用时 116s
+用时 131s
 体积 8.4G
 文件数 179966
 ```
 
 ## 叠层 zh
 ```
-用时 2s
+用时 1s
 体积 8.5G
 cp 提示行数 63
 cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-gnome-fr-base' with non-directory
@@ -207,7 +207,7 @@ rootfs: 11G
 ```
 Get:3 /tmp/appdebs/code.deb code arm64 1.149.0-1796167586 [260 MB]
 Preconfiguring packages ...
-Fetched 399 kB in 1s (297 kB/s)
+Fetched 399 kB in 1s (311 kB/s)
 E: Can not write log (Is /dev/pts mounted?) - posix_openpt (2: No such file or directory)
 Selecting previously unselected package google-chrome-stable.
 (Reading database ... 160433 files and directories currently installed.)
@@ -293,31 +293,31 @@ gnome-terminal 已移除
 gnome-shell: -rwxr-xr-x 1 root root 68360 Jul 30 08:18 /home/runner/work/_temp/rootfs/usr/bin/gnome-shell
 gdm3:        -rwxr-xr-x 1 root root 396056 Jun 22 16:05 /home/runner/work/_temp/rootfs/usr/sbin/gdm3
 ubuntu 条目: ubuntu:x:1000:1000::/home/ubuntu:/bin/bash
-shadow 条目: ubuntu:$y$j9T$swB6Y3eQpgPgQCQzdS1Cg1$12Dh2nO/.oVlY68t0RWuH.jnR47ITIcaK0pF.veT86C
+shadow 条目: ubuntu:$y$j9T$4TmQOSv3xINgc4WqPrtYx/$FVQ4PtdItfN42b3H2zdlQwfMuMZZlF3auzbP7YT0qH.
 dpkg 包数:   1563
 rootfs 体积: 11G
 ```
 
 ## sparse 产物
 ```
-USED  bytes : 11158618112
+USED  bytes : 11158593536
 raw   bytes : 32212254720
 raw   human : 30G
 label       : linux
 sparse      : 11G
-sha256(raw) : d73dbed6556832ecde0eef88cfd55cfbd7dd6de42a1bdb6467ad0f9f2c0b5d73
+sha256(raw) : 9cfe97d300f955943fbf76d7845e1d7ec06366cca6386a9e3e6824a86f56688a
 harden 1    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 34 non-RAW chunks (154577 metadata blocks -> CHUNK_RAW), chunks 855 -> 866, size=11092.4 MiB
 harden 2    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 0 non-RAW chunks (0 metadata blocks -> CHUNK_RAW), chunks 866 -> 866, size=11092.4 MiB
 ```
 
 ## 分卷
 ```
--rw-r--r-- 1 runner runner  372 Dec  6 11:00 SHA256SUMS.gnome
--rw-r--r-- 1 runner runner 1.9G Dec  6 11:00 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
--rw-r--r-- 1 runner runner 1.9G Dec  6 11:00 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
--rw-r--r-- 1 runner runner 942M Dec  6 11:00 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+-rw-r--r-- 1 runner runner  372 Dec  6 11:43 SHA256SUMS.gnome
+-rw-r--r-- 1 runner runner 1.9G Dec  6 11:43 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+-rw-r--r-- 1 runner runner 1.9G Dec  6 11:43 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+-rw-r--r-- 1 runner runner 942M Dec  6 11:43 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
 ---
-7ec05b331cc858d6ac505245f71316fc8ba99a9fc8e81bae4b82ba65f6aaf181  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
-4a6b3503ad09b3a69ad7d1b5b01415d35bc2bf4a98df1995ac0ef0d996b86597  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
-135aef07ebe7d4f918a3ba0a6ab46d1c43a74b0b9d0c6e12cf29d2a36836398b  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+b097775d75ececdfc272d409f87597140e56c6c66f29b048a7eba0dd6e415a10  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+279b7f5b5b130dcd381e1d9713531b95c1dd55bed06f3ee6efcb468271566f39  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+27d641fb274ec09bcd80a161ca6a0eae4a8f113142c39ecfb9d3c2839b85f2ee  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
 ```
