@@ -1,0 +1,36 @@
+name: patch-rename
+
+# 一次性：给两个 pack 脚本插「改名调用」，然后自删。
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/deb-packaging
+          fetch-depth: 0
+
+      - name: 打补丁
+        run: |
+          set -e
+          python3 scripts/patch_rename.py
+          bash -n scripts/p26/pack_and_verify.sh
+          bash -n scripts/legacy/fast_pack_and_verify.sh
+          bash -n scripts/rename_user.sh
+          grep -n 'rename_user.sh' scripts/p26/pack_and_verify.sh scripts/legacy/fast_pack_and_verify.sh
+
+      - name: 提交并自删
+        run: |
+          set -e
+          git config user.name caihong-bot
+          git config user.email bot@users.noreply.github.com
+          git add scripts/p26/pack_and_verify.sh scripts/legacy/fast_pack_and_verify.sh
+          git commit -m "pack: mkfs 前按 USER_NAME 改名（KDE 线支持自定义普通用户）" || true
+          git rm -q --ignore-unmatch .github/workflows/patch-rename.yml scripts/patch_rename.py
+          git commit -m "chore: 删一次性 rename patch" || true
+          git push origin HEAD:feat/deb-packaging
