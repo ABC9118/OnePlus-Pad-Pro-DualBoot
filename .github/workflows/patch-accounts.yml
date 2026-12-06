@@ -1,0 +1,37 @@
+name: patch-accounts
+
+# 一次性：给生成器与 boot 脚本打补丁（账号参数化 + boot.img 硬断言），重跑生成器，然后自删。
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/deb-packaging
+          fetch-depth: 0
+
+      - name: 打补丁 + 重新生成
+        run: |
+          set -e
+          python3 scripts/prod/patch_accounts.py
+          bash -n scripts/prod/build_boot.sh
+          python3 scripts/prod/gen_gnome_script.py .github/workflows/build-gnome-image.yml scripts/prod/build_rootfs_gnome.sh
+          bash -n scripts/prod/build_rootfs_gnome.sh
+          echo "step 段数 = $(grep -c '^# step: ' scripts/prod/build_rootfs_gnome.sh)"
+          grep -c 'USER_NAME' scripts/prod/build_rootfs_gnome.sh
+
+      - name: 提交并自删
+        run: |
+          set -e
+          git config user.name caihong-bot
+          git config user.email bot@users.noreply.github.com
+          git add scripts/prod/gen_gnome_script.py scripts/prod/build_boot.sh scripts/prod/build_rootfs_gnome.sh
+          git commit -m "rootfs: 账号参数化（USER_NAME/USER_PASS/ROOT_PASS）+ boot.img 硬断言" || true
+          git rm -q .github/workflows/patch-accounts.yml .github/workflows/patch-gen-gnome.yml scripts/prod/patch_accounts.py
+          git commit -m "chore: 删一次性 patch workflow" || true
+          git push origin HEAD:feat/deb-packaging
