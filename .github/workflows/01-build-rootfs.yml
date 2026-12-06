@@ -86,6 +86,16 @@ jobs:
           ROOT_PASS: ${{ inputs.root_password }}
         run: |
           set -e
+          # deb_tag 留空 = 取 caihong-debs 最新的 apt-* release（带 token，别吃匿名 60/h）
+          if [ -z "$DEB_TAG" ]; then
+            DEB_TAG="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+                -H 'Accept: application/vnd.github+json' \
+                "https://api.github.com/repos/ABC9118/caihong-debs/releases?per_page=30" \
+              | python3 -c 'import json,sys;print(next((r["tag_name"] for r in json.load(sys.stdin) if r["tag_name"].startswith("apt-")),""))')"
+            [ -n "$DEB_TAG" ] || { echo '::error::caihong-debs 里没有 apt-* release'; exit 1; }
+            echo "deb_tag 留空，取最新：$DEB_TAG"
+            echo "DEB_TAG=$DEB_TAG" >> "$GITHUB_ENV"
+          fi
           bash scripts/prod/build_rootfs_gnome.sh
 
       - name: KDE 线 —— 转调 main.yml（2404 走上游方式，2604 走 deb 装配）
