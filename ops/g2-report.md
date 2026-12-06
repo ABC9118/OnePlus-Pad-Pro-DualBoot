@@ -1,4 +1,4 @@
-# G2 叠层报告 2026-12-04T12:43:39Z
+# GNOME g2 报告 2026-12-06T01:08:52Z
 
 ## 环境
 ```
@@ -10,11 +10,15 @@ Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   39G  106G  27% /
 ```
 
-## 叠层方案
+## 参数
 ```
+stage   : g2
 base    : casper/minimal.squashfs
 locale  : casper/minimal.zh.squashfs
 standard: false
+deb_tag : 
+publish : true
+part    : 1900M
 ```
 
 ## 工具
@@ -22,6 +26,9 @@ standard: false
 unsquashfs version 4.6.1 (2023/03/25)
 copyright (C) 2023 Phillip Lougher <phillip@squashfs.org.uk>
 rsync  version 3.2.8  protocol version 31
+Usage: img2simg [-s] <raw_image_file> <sparse_image_file> [<block_size>]
+*** Zstandard CLI (64-bit) v1.6.0, by Yann Collet ***
+gh version 2.106.0 (2026-11-25)
 ```
 
 ## ISO
@@ -49,43 +56,49 @@ casper squashfs 层数: 21
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   43G  102G  30% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 699724 18830004    4% /
+/dev/root      19529728 699769 18829959    4% /
 ```
 
-## squashfs superblock
+## squashfs 层
 ```
-Found a valid SQUASHFS 4:0 superblock on /mnt/iso/casper/minimal.squashfs.
-Creation or last append time Wed Aug 26 10:09:43 2026
-Filesystem size 3112999897 bytes (3040038.96 Kbytes / 2968.79 Mbytes)
-Compression xz
-Block size 131072
-Filesystem is exportable via NFS
-Inodes are compressed
-Data is compressed
-Uids/Gids (Id table) are compressed
-Fragments are compressed
-Always-use-fragments option is not specified
-Xattrs are compressed
-Duplicates are removed
-Number of fragments 10218
+-r--r--r-- 1 root root  16M Aug 26 10:10 /mnt/iso/casper/minimal.de.squashfs
+-r--r--r-- 1 root root  16M Aug 26 10:10 /mnt/iso/casper/minimal.en.squashfs
+-r--r--r-- 1 root root  16M Aug 26 10:10 /mnt/iso/casper/minimal.es.squashfs
+-r--r--r-- 1 root root  16M Aug 26 10:10 /mnt/iso/casper/minimal.fr.squashfs
+-r--r--r-- 1 root root  16M Aug 26 10:11 /mnt/iso/casper/minimal.it.squashfs
+-r--r--r-- 1 root root  16M Aug 26 10:11 /mnt/iso/casper/minimal.no-languages.squashfs
 ```
 
-## 中文层失败日志
+## 底包
+```
+用时 129s
+体积 8.4G
+文件数 179966
 ```
 
-FATAL ERROR: dir_scan: failed to make directory /home/runner/work/_temp/layer/zh, because No such file or directory
-Parallel unsquashfs: Using 4 processors
-7251 inodes (4111 blocks) to write
-
+## 叠层 zh
+```
+用时 2s
+体积 8.5G
+cp 提示行数 63
+cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-gnome-fr-base' with non-directory
+cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-gnome-es' with non-directory
+cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-gnome-pt' with non-directory
+cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/gnome-user-docs-de' with non-directory
+cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-gnome-ru' with non-directory
+cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/gnome-user-docs-it' with non-directory
+cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-pt-base' with non-directory
+cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-en' with non-directory
 ```
 
 ## 解压后
 ```
-rootfs: 6.1G
+rootfs: 8.5G
+文件数: 183907
 Filesystem      Size  Used Avail Use% Mounted on
-/dev/root       145G   49G   96G  34% /
+/dev/root       145G   51G   94G  36% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 879560 18650168    5% /
+/dev/root      19529728 880401 18649327    5% /
 ```
 
 ## 清理日志
@@ -95,7 +108,7 @@ sed -i /^ubuntu:/d etc/passwd
 sed -i /^ubuntu:/d etc/shadow
 sed -i /^ubuntu:/d etc/group
 sed -i /^ubuntu:/d etc/gshadow
-rm getty@tty1 autologin dir
+rm autologin
 strip AutomaticLogin in gdm3/custom.conf
 rm xdg autostart live 项
 rm ubiquity / casper
@@ -112,7 +125,7 @@ Synchronizing state of gdm3.service with SysV service script with /usr/lib/syste
 Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/runner/work/_temp/rootfs enable gdm3
 ```
 
-## 验收判据（G2）
+## 验收判据
 
 | 判据 | 结果 |
 | --- | --- |
@@ -136,17 +149,17 @@ Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/runner/work/_temp/
 gnome-shell: -rwxr-xr-x 1 root root 68360 Jul 30 08:18 /home/runner/work/_temp/rootfs/usr/bin/gnome-shell
 gdm3:        -rwxr-xr-x 1 root root 396056 Jun 22 16:05 /home/runner/work/_temp/rootfs/usr/sbin/gdm3
 ubuntu 条目: ubuntu:x:1000:1000::/home/ubuntu:/bin/bash
-shadow 条目: ubuntu:$y$j9T$QqT8mAgKJteCjmDUbuwLu/$Fx8fM0netaLJQqRmRdMpaFewNvtonDRoPcANKuMJ0D6
-dpkg 包数:   1531
-rootfs 体积: 6.1G
+shadow 条目: ubuntu:$y$j9T$D3EXx64VWGadM1iH/FGN0/$xTdriLbKskfJ6Q5IJ7qUXqFkVnMNkUptmDHGwYYi6i5
+dpkg 包数:   1497
+rootfs 体积: 8.5G
 ```
 
 ## ext4 产物
 ```
-USED  bytes : 6511923200
-raw   bytes : 8858370048
-raw   human : 8.3G
+USED  bytes : 9030508544
+raw   bytes : 11542724608
+raw   human : 11G
 label       : linux
 e2fsck -fn  : OK
-sha256      : 404566a9afdb403a748f21247f77c7f923135bd272350bbaae81a7919722e73b
+sha256      : fa419a47b8a98a91248f32aac4ed0159845e27968655eba92e4f430454107c76
 ```
