@@ -1,4 +1,4 @@
-# GNOME g2 报告 2026-12-06T01:08:52Z
+# GNOME g2 报告 2026-12-06T04:00:08Z
 
 ## 环境
 ```
@@ -16,7 +16,7 @@ stage   : g2
 base    : casper/minimal.squashfs
 locale  : casper/minimal.zh.squashfs
 standard: false
-deb_tag : 
+deb_tag : apt-0.20261206.2
 publish : true
 part    : 1900M
 ```
@@ -56,7 +56,7 @@ casper squashfs 层数: 21
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   43G  102G  30% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 699769 18829959    4% /
+/dev/root      19529728 700023 18829705    4% /
 ```
 
 ## squashfs 层
@@ -71,7 +71,7 @@ Filesystem       Inodes  IUsed    IFree IUse% Mounted on
 
 ## 底包
 ```
-用时 129s
+用时 131s
 体积 8.4G
 文件数 179966
 ```
@@ -98,16 +98,16 @@ rootfs: 8.5G
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   51G   94G  36% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 880401 18649327    5% /
+/dev/root      19529728 880655 18649073    5% /
 ```
 
 ## 清理日志
 ```
-rm /home/ubuntu
-sed -i /^ubuntu:/d etc/passwd
-sed -i /^ubuntu:/d etc/shadow
-sed -i /^ubuntu:/d etc/group
-sed -i /^ubuntu:/d etc/gshadow
+rm /home/chen
+sed -i /^chen:/d etc/passwd
+sed -i /^chen:/d etc/shadow
+sed -i /^chen:/d etc/group
+sed -i /^chen:/d etc/gshadow
 rm autologin
 strip AutomaticLogin in gdm3/custom.conf
 rm xdg autostart live 项
@@ -115,9 +115,9 @@ rm ubiquity / casper
 hostname=caihong, machine-id 清空
 resolv.conf 软链保留: ../run/systemd/resolve/stub-resolv.conf
 fstab 覆盖
-useradd ubuntu (uid 1000)
+useradd chen (uid 1000)
 BAD PASSWORD: The password is shorter than 8 characters
-chpasswd ubuntu:ubuntu
+chpasswd chen:chen
 BAD PASSWORD: The password is shorter than 8 characters
 chpasswd root:root
 Created symlink /home/runner/work/_temp/rootfs/etc/systemd/system/default.target → /usr/lib/systemd/system/graphical.target.
@@ -132,11 +132,11 @@ Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/runner/work/_temp/
 | gnome-shell 存在 | PASS |
 | gdm3 存在 | PASS |
 | rsync 存在 | PASS |
-| ubuntu 用户 uid 1000 | PASS |
-| ubuntu 在 sudo 组 | PASS |
-| ubuntu 有密码条目 | PASS |
-| ubuntu 密码非空非锁 | PASS |
-| ubuntu 家目录存在 | PASS |
+| chen 用户 uid 1000 | PASS |
+| chen 在 sudo 组 | PASS |
+| chen 有密码条目 | PASS |
+| chen 密码非空非锁 | PASS |
+| chen 家目录存在 | PASS |
 | 无 /etc/casper.conf | PASS |
 | machine-id 为 0 字节 | PASS |
 | hostname 为 caihong | PASS |
@@ -148,18 +148,18 @@ Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/runner/work/_temp/
 ```
 gnome-shell: -rwxr-xr-x 1 root root 68360 Jul 30 08:18 /home/runner/work/_temp/rootfs/usr/bin/gnome-shell
 gdm3:        -rwxr-xr-x 1 root root 396056 Jun 22 16:05 /home/runner/work/_temp/rootfs/usr/sbin/gdm3
-ubuntu 条目: ubuntu:x:1000:1000::/home/ubuntu:/bin/bash
-shadow 条目: ubuntu:$y$j9T$D3EXx64VWGadM1iH/FGN0/$xTdriLbKskfJ6Q5IJ7qUXqFkVnMNkUptmDHGwYYi6i5
+chen 条目: chen:x:1000:1000::/home/chen:/bin/bash
+shadow 条目: chen:$y$j9T$WDfDnpv8ERda6j/EkLKU2.$OdXuDPHiAK1mtJRQ0P/lidsr3dOo5gQg5O6pXYkoWX2
 dpkg 包数:   1497
 rootfs 体积: 8.5G
 ```
 
 ## ext4 产物
 ```
-USED  bytes : 9030508544
+USED  bytes : 9030488064
 raw   bytes : 11542724608
 raw   human : 11G
 label       : linux
 e2fsck -fn  : OK
-sha256      : fa419a47b8a98a91248f32aac4ed0159845e27968655eba92e4f430454107c76
+sha256      : 3d5ca0c09acf13a0b2646a58d58f0c917caac3e191a8bfc6b8f224fe2832359c
 ```
