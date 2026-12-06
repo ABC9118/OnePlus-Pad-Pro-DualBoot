@@ -1,4 +1,4 @@
-# GNOME g3 报告 2026-12-05T11:33:26Z
+# GNOME g3 报告 2026-12-06T01:34:31Z
 
 ## 环境
 ```
@@ -16,7 +16,7 @@ stage   : g3
 base    : casper/minimal.squashfs
 locale  : casper/minimal.zh.squashfs
 standard: false
-deb_tag : apt-0.20261205.19
+deb_tag : apt-0.20261206.2
 publish : true
 part    : 1900M
 ```
@@ -56,7 +56,7 @@ casper squashfs 层数: 21
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   43G  102G  30% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 699797 18829931    4% /
+/dev/root      19529728 700017 18829711    4% /
 ```
 
 ## squashfs 层
@@ -71,7 +71,7 @@ Filesystem       Inodes  IUsed    IFree IUse% Mounted on
 
 ## 底包
 ```
-用时 125s
+用时 128s
 体积 8.4G
 文件数 179966
 ```
@@ -98,7 +98,7 @@ rootfs: 8.5G
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   51G   94G  36% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 880427 18649301    5% /
+/dev/root      19529728 880649 18649079    5% /
 ```
 
 ## 清理日志
@@ -148,24 +148,25 @@ Inst login [1:4.16.0-2+really2.41.3-3ubuntu2] (1:4.16.0-2+really2.41.3-3ubuntu2.
 Inst libpcre2-8-0 [10.46-1build1] (10.46-1ubuntu0.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
 Conf libpcre2-8-0 (10.46-1ubuntu0.1 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
 Inst bsdutils [1:2.41.3-3ubuntu2] (1:2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
-Inst caihong-audio (0.20261205.19 localhost [arm64])
+Inst caihong-audio (0.20261206.2 localhost [arm64])
 Inst liblastlog2-2 (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
 Inst util-linux-extra (2.41.3-3ubuntu2.4 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
-Inst caihong-platform (0.20261205.19 localhost [arm64])
-Inst caihong-boot (0.20261205.19 localhost [arm64])
-Inst caihong-kernel (7.3.0+git65fe223.20261205.19 localhost [arm64])
-Inst caihong-sensors (0.20261205.19 localhost [arm64])
+Inst caihong-platform (0.20261206.2 localhost [arm64])
+Inst caihong-boot (0.20261206.2 localhost [arm64])
+Inst python3-gi-cairo (3.56.2-1 Ubuntu:26.04/resolute [arm64])
+Inst caihong-control-center (0.20261206.2 localhost [all])
+Inst caihong-kernel (7.3.0+git65fe223.20261206.2 localhost [arm64])
+Inst caihong-sensors (0.20261206.2 localhost [arm64])
 Inst libinput-bin [1.31.1-1ubuntu1.1] (1.31.1-1ubuntu1.2 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
 Inst libinput10 [1.31.1-1ubuntu1.1] (1.31.1-1ubuntu1.2 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
 Inst python3-libevdev (0.13.1-1 Ubuntu:26.04/resolute [all])
 Inst python3-pyudev (0.24.3+tests-0ubuntu2 Ubuntu:26.04/resolute [all])
 Inst libinput-tools (1.31.1-1ubuntu1.2 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [arm64])
-Inst caihong-im (0.20261205.19 localhost [arm64])
+Inst caihong-im (0.20261206.2 localhost [arm64])
 Inst fonts-adwaita-sans (49.0+dfsg-2 Ubuntu:26.04/resolute [all])
 Inst fonts-adwaita (49.0+dfsg-2 Ubuntu:26.04/resolute [all])
 Inst gnome-session (50.1-0ubuntu0.1 Ubuntu:26.04/resolute-updates [all])
-Inst python3-gi-cairo (3.56.2-1 Ubuntu:26.04/resolute [arm64])
-Inst caihong-gnome (0.20261205.19 localhost [all])
+Inst caihong-gnome (0.20261206.2 localhost [all])
 Inst python3-pyqt6.sip (13.11.0-1build1 Ubuntu:26.04/resolute [arm64])
 Inst libb2-1 (0.98.1-1.1build2 Ubuntu:26.04/resolute [arm64])
 Inst libdouble-conversion3 (3.4.0-1 Ubuntu:26.04/resolute [arm64])
@@ -186,20 +187,19 @@ Inst libxkbcommon-x11-0 (1.13.1-1 Ubuntu:26.04/resolute [arm64])
 Inst libqt6gui6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
 Inst libqt6network6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
 Inst libqt6opengl6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
-Inst libqt6widgets6 (6.10.2+dfsg-7 Ubuntu:26.04/resolute [arm64])
 ```
 
 ## 装包结果
 ```
-caihong-platform         install ok installed|0.20261205.19
-caihong-gnome            install ok installed|0.20261205.19
-caihong-desktop-gnome    install ok installed|0.20261205.19
-caihong-boot             install ok installed|0.20261205.19
-caihong-tools-qt         install ok installed|0.20261205.19
-caihong-keyring          install ok installed|0.20261205.19
-caihong-libcamera        install ok installed|0.20261205.19
-caihong-vaapi            install ok installed|0.20261205.19
-caihong-fastrpc          install ok installed|0.20261205.19
+caihong-platform         install ok installed|0.20261206.2
+caihong-gnome            install ok installed|0.20261206.2
+caihong-desktop-gnome    install ok installed|0.20261206.2
+caihong-boot             install ok installed|0.20261206.2
+caihong-tools-qt         install ok installed|0.20261206.2
+caihong-keyring          install ok installed|0.20261206.2
+caihong-libcamera        install ok installed|0.20261206.2
+caihong-vaapi            install ok installed|0.20261206.2
+caihong-fastrpc          install ok installed|0.20261206.2
 rootfs: 11G
 ```
 
@@ -210,7 +210,7 @@ Preconfiguring packages ...
 Fetched 399 kB in 1s (313 kB/s)
 E: Can not write log (Is /dev/pts mounted?) - posix_openpt (2: No such file or directory)
 Selecting previously unselected package google-chrome-stable.
-(Reading database ... 160430 files and directories currently installed.)
+(Reading database ... 160433 files and directories currently installed.)
 Preparing to unpack /tmp/appdebs/chrome.deb ...
 Unpacking google-chrome-stable (158.0.8127.107-1) ...
 Selecting previously unselected package code.
@@ -230,7 +230,7 @@ Processing triggers for gnome-menus (3.38.1-1ubuntu1) ...
 Processing triggers for man-db (2.13.1-1build1) ...
 Processing triggers for shared-mime-info (2.4-5build3) ...
 Chrome / VSCode 安装完成
-(Reading database ... 163864 files and directories currently installed.)
+(Reading database ... 163867 files and directories currently installed.)
 Removing flash-kernel (3.110ubuntu2.3) ...
 Purging configuration files for flash-kernel (3.110ubuntu2.3) ...
 Processing triggers for dracut (110-11) ...
@@ -293,36 +293,36 @@ gnome-terminal 已移除
 gnome-shell: -rwxr-xr-x 1 root root 68360 Jul 30 08:18 /home/runner/work/_temp/rootfs/usr/bin/gnome-shell
 gdm3:        -rwxr-xr-x 1 root root 396056 Jun 22 16:05 /home/runner/work/_temp/rootfs/usr/sbin/gdm3
 ubuntu 条目: ubuntu:x:1000:1000::/home/ubuntu:/bin/bash
-shadow 条目: ubuntu:$y$j9T$FIdc46ZgT0/18ds2MpCrs1$guE9Ex.8wi93Mq7v0MwczeRbc63dgQ4fbgN6fYlUo/A
-dpkg 包数:   1562
+shadow 条目: ubuntu:$y$j9T$3F.JDrfuzOz1lINuz9l1x0$tcRLe2sWfPjYFCEwxK2z1O2MB7YlNUKZvgu4gztszB1
+dpkg 包数:   1563
 rootfs 体积: 11G
 ```
 
 ## sparse 产物
 ```
-USED  bytes : 11158593536
+USED  bytes : 11158634496
 raw   bytes : 32212254720
 raw   human : 30G
 label       : linux
 sparse      : 11G
-sha256(raw) : 9e265728bec967788ed67b3c916afdea5bbd1e736d5a2487788be55e630e6218
-harden 1    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 34 non-RAW chunks (154577 metadata blocks -> CHUNK_RAW), chunks 855 -> 866, size=11092.3 MiB
-harden 2    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 0 non-RAW chunks (0 metadata blocks -> CHUNK_RAW), chunks 866 -> 866, size=11092.3 MiB
+sha256(raw) : cd79f7175765d699d3892f9d786c048ff0e3e47d5b89211e19c20e2416b651d8
+harden 1    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 34 non-RAW chunks (154577 metadata blocks -> CHUNK_RAW), chunks 855 -> 866, size=11092.4 MiB
+harden 2    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 0 non-RAW chunks (0 metadata blocks -> CHUNK_RAW), chunks 866 -> 866, size=11092.4 MiB
 ```
 
 ## 分卷
 ```
--rw-r--r-- 1 runner runner  372 Dec  5 12:00 SHA256SUMS.gnome
--rw-r--r-- 1 runner runner 1.9G Dec  5 11:59 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
--rw-r--r-- 1 runner runner 1.9G Dec  5 12:00 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
--rw-r--r-- 1 runner runner 942M Dec  5 12:00 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+-rw-r--r-- 1 runner runner  372 Dec  6 01:59 SHA256SUMS.gnome
+-rw-r--r-- 1 runner runner 1.9G Dec  6 01:59 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+-rw-r--r-- 1 runner runner 1.9G Dec  6 01:59 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+-rw-r--r-- 1 runner runner 942M Dec  6 01:59 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
 ---
-ed6a07002b9fb9c92d28d19e196c8a12c5150d1c10ee94b2901bbd2bf08c88c9  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
-4a1c8ae89adf1b450097c0745bd7b6b34145201d388b8f1463a31bf36b69fc86  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
-b4ed1b8fe4b4a6f5bd79882f4235eef8cea722ca27c3826ce8f76e2b9c19a188  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+50cda8e23ea7068f8e5ab648a8cf3a2bf4fdca0877f50b42ec32dddb833b8413  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+d484e7de57f650c98883cb6bd3fce7cf04eec54f3d1cf5a9da8a385c26025071  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+725ba52813ccc05156a9fd5df024ed2ace7bf0b1d7b5b7cac6b5f084aacc148e  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
 ```
 
 ## Release
 ```
-tag: v0.20261205-2604-gnome-120015
+tag: v0.20261206-2604-gnome-015950
 ```
