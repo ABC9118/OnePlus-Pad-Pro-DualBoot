@@ -119,6 +119,17 @@ jobs:
           echo "main.yml run id = $RID"
           gh run watch "$RID" --exit-status || { gh run view "$RID" --log-failed | tail -120; exit 1; }
 
+      - name: 上传 rootfs artifact（gnome 出包阶段）
+        if: inputs.target == '2604-gnome' && inputs.stage == 'g3'
+        uses: actions/upload-artifact@v4
+        with:
+          name: caihong-rootfs-gnome
+          path: |
+            deploy/gnome/caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-*
+            deploy/gnome/SHA256SUMS.gnome
+          retention-days: 30
+          if-no-files-found: error
+
       - name: 报告摘要
         if: always()
         run: |
