@@ -92,6 +92,21 @@ python3 tools/mkbootimg/mkbootimg.py \
   --os_patch_level "$BOOT_OS_PATCH_LEVEL" \
   --output "$OUT_BOOT/caihong-boot-linux.img"
 ls -lh "$OUT_BOOT/"
+# boot.img 硬断言：宁可这里红，也不要 artifact 里只有内核
+BOOT_IMG="$OUT_BOOT/caihong-boot-linux.img"
+test -f "$BOOT_IMG" || { echo '::error::mkbootimg 没产出 boot.img'; exit 1; }
+BSIZE=$(stat -c%s "$BOOT_IMG")
+[ "$BSIZE" -gt 1048576 ] || { echo "::error::boot.img 只有 $BSIZE 字节，不正常"; exit 1; }
+python3 - "$BOOT_IMG" <<'PYEOF'
+import sys
+h = open(sys.argv[1], "rb").read(64)
+assert h[:8] == b"ANDROID!", "boot.img magic 不是 ANDROID!"
+hv = int.from_bytes(h[40:44], "little")
+assert hv == 2, "header_version=%d，期望 2" % hv
+print("boot.img ok: magic=ANDROID! header_version=2")
+PYEOF
+echo "boot.img = $BSIZE 字节" | tee boot-size.txt
+
 
 # ---------------------------------------------------------------------------
 # 5) BOOT-INFO 与校验和
@@ -116,20 +131,6 @@ cat "$OUT_BOOT/BOOT-INFO.txt"
 ( cd "$OUT_KERNEL" && sha256sum Image sm8650-oneplus-caihong.dtb > SHA256SUMS.kernel )
 
 # ---------------------------------------------------------------------------
-# 6) 追加进 rootfs release（ROOTFS_TAG 为空则跳过）
+# 6) 发版交给 workflow（本脚本只负责产出 boot.img + 校验和）
 # ---------------------------------------------------------------------------
-if [ -z "$ROOTFS_TAG" ]; then
-  echo "ROOTFS_TAG 为空，只出 artifact，不发版"
-  exit 0
-fi
-gh release view "$ROOTFS_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null \
-  || { echo "::error::release $ROOTFS_TAG 不存在，rootfs 构建要先跑完"; exit 1; }
-gh release upload "$ROOTFS_TAG" \
-  "$OUT_BOOT/caihong-boot-linux.img" \
-  "$OUT_BOOT/BOOT-INFO.txt" \
-  "$OUT_BOOT/SHA256SUMS.boot" \
-  "$OUT_KERNEL/Image" \
-  "$OUT_KERNEL/sm8650-oneplus-caihong.dtb" \
-  "$OUT_KERNEL/SHA256SUMS.kernel" \
-  --repo "$GITHUB_REPOSITORY" --clobber
-echo "已追加到 https://github.com/$GITHUB_REPOSITORY/releases/tag/$ROOTFS_TAG"
+echo "产物：$OUT_BOOT（boot.img/BOOT-INFO/SHA256SUMS）与 $OUT_KERNEL（Image/dtb）"

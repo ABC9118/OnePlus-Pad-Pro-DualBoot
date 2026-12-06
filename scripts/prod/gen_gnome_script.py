@@ -63,6 +63,24 @@ PART_SIZE=1900M
 export REF_DIR DEFAULT_ISO OUT_DIR DEB_REPO PART_SIZE
 export STAGE ISO_URL STACK_STANDARD DEB_TAG PUBLISH
 
+: "${USER_NAME:=ubuntu}"
+: "${USER_PASS:=ubuntu}"
+: "${ROOT_PASS:=root}"
+
+case "$USER_NAME" in
+  ""|*[!a-z0-9_-]*|[0-9-]*) echo "::error::用户名只能用小写字母/数字/下划线/连字符，且不能以数字或连字符开头"; exit 1 ;;
+esac
+case "$USER_NAME" in root|daemon|bin|sys|sync|games|man|lp|mail|news|uucp|proxy|www-data|backup|list|irc|gnats|nobody)
+  echo "::error::$USER_NAME 是系统保留名"; exit 1 ;;
+esac
+for pw in "$USER_PASS" "$ROOT_PASS"; do
+  if printf '%s' "$pw" | grep -q '[[:cntrl:]:]'; then
+    echo "::error::密码不能包含冒号或控制字符（chpasswd 用冒号分隔，换行会截断）"; exit 1
+  fi
+done
+[ -n "$USER_PASS" ] && [ -n "$ROOT_PASS" ] || { echo "::error::密码不能为空"; exit 1; }
+export USER_NAME USER_PASS ROOT_PASS
+
 : "${RUNNER_TEMP:=/tmp/gh-runner}"
 export RUNNER_TEMP
 mkdir -p "$RUNNER_TEMP"
@@ -83,6 +101,40 @@ def sub(text):
     if "${{" in text:
         raise SystemExit("有未替换的表达式，先补 SUBS")
     return text
+
+
+ACNT_EXACT = [
+    ('sudo rm -rf "$R/home/ubuntu"', 'sudo rm -rf "$R/home/$USER_NAME"'),
+    ("""sudo sed -i '/^ubuntu:/d' "$R/$f\"""", 'sudo sed -i "/^$USER_NAME:/d" "$R/$f"'),
+    ("""if ! grep -q '^ubuntu:' "$R/etc/passwd"; then""", 'if ! grep -q "^$USER_NAME:" "$R/etc/passwd"; then'),
+    ('adm ubuntu >>"$LOG"', 'adm "$USER_NAME" >>"$LOG"'),
+    ('echo "ubuntu:ubuntu" | sudo chroot', "printf '%s:%s\\n' \"$USER_NAME\" \"$USER_PASS\" | sudo chroot"),
+    ('echo "root:root" | sudo chroot', "printf 'root:%s\\n' \"$ROOT_PASS\" | sudo chroot"),
+    ("""chk "ubuntu 用户 uid 1000"    "grep -q '^ubuntu:x:1000:' $R/etc/passwd\"""",
+     'chk "$USER_NAME 用户 uid 1000" "grep -q ^$USER_NAME:x:1000: $R/etc/passwd"'),
+    ("""chk "ubuntu 在 sudo 组"       "grep -q '^sudo:.*ubuntu' $R/etc/group\"""",
+     'chk "$USER_NAME 在 sudo 组" "grep -q ^sudo:.*$USER_NAME $R/etc/group"'),
+    ("""chk "ubuntu 有密码条目"       "sudo grep -q '^ubuntu:' $R/etc/shadow\"""",
+     'chk "$USER_NAME 有密码条目" "sudo grep -q ^$USER_NAME: $R/etc/shadow"'),
+    ("""chk "ubuntu 密码非空非锁"     "! sudo grep -qE '^ubuntu:[*!]' $R/etc/shadow\"""",
+     'chk "$USER_NAME 密码非空非锁" "! sudo grep -qE ^$USER_NAME:[*!] $R/etc/shadow"'),
+    ("""chk "ubuntu 家目录存在"       "test -d $R/home/ubuntu\"""",
+     'chk "$USER_NAME 家目录存在" "test -d $R/home/$USER_NAME"'),
+    ("grep -q '^ubuntu:'", "grep -q ^$USER_NAME:"),
+    ("grep '^ubuntu:'", "grep ^$USER_NAME:"),
+    ("""- 账户 ubuntu/ubuntu（uid 1000，sudo 组），root/root\\n""",
+     """- 账户 $USER_NAME（uid 1000，sudo 组，密码见构建输入）+ root\\n"""),
+]
+ACNT_SKIP = ('REF_DIR=', 'DEFAULT_ISO=', 'NAME="caihong-', '"$OUT_DIR"/caihong-', 'cdimage.ubuntu.com')
+
+
+def apply_account(text):
+    for a, b in ACNT_EXACT:
+        text = text.replace(a, b)
+    out = []
+    for line in text.split("\n"):
+        out.append(line if any(m in line for m in ACNT_SKIP) else line.replace("ubuntu", "$USER_NAME"))
+    return "\n".join(out)
 
 
 def build(src, out):
@@ -142,7 +194,7 @@ def build(src, out):
             raise SystemExit("未识别的 if 条件: %r（step %s）" % (cond, name))
         body.append(text + "\n")
 
-    content = HEAD + "\n" + "\n".join(body)
+    content = HEAD + "\n" + apply_account("\n".join(body))
     with open(out, "w") as f:
         f.write(content)
     print("%s -> %s, %d 行" % (src, out, len(content.splitlines())))

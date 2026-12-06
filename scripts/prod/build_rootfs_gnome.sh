@@ -35,6 +35,24 @@ PART_SIZE=1900M
 export REF_DIR DEFAULT_ISO OUT_DIR DEB_REPO PART_SIZE
 export STAGE ISO_URL STACK_STANDARD DEB_TAG PUBLISH
 
+: "${USER_NAME:=ubuntu}"
+: "${USER_PASS:=ubuntu}"
+: "${ROOT_PASS:=root}"
+
+case "$USER_NAME" in
+  ""|*[!a-z0-9_-]*|[0-9-]*) echo "::error::用户名只能用小写字母/数字/下划线/连字符，且不能以数字或连字符开头"; exit 1 ;;
+esac
+case "$USER_NAME" in root|daemon|bin|sys|sync|games|man|lp|mail|news|uucp|proxy|www-data|backup|list|irc|gnats|nobody)
+  echo "::error::$USER_NAME 是系统保留名"; exit 1 ;;
+esac
+for pw in "$USER_PASS" "$ROOT_PASS"; do
+  if printf '%s' "$pw" | grep -q '[[:cntrl:]:]'; then
+    echo "::error::密码不能包含冒号或控制字符（chpasswd 用冒号分隔，换行会截断）"; exit 1
+  fi
+done
+[ -n "$USER_PASS" ] && [ -n "$ROOT_PASS" ] || { echo "::error::密码不能为空"; exit 1; }
+export USER_NAME USER_PASS ROOT_PASS
+
 : "${RUNNER_TEMP:=/tmp/gh-runner}"
 export RUNNER_TEMP
 mkdir -p "$RUNNER_TEMP"
@@ -284,12 +302,12 @@ LOG="$RUNNER_TEMP/cleanup.log"
 : > "$LOG"
 note() { echo "$*" >> "$LOG"; }
 
-sudo rm -rf "$R/home/ubuntu"; note "rm /home/ubuntu"
+sudo rm -rf "$R/home/$USER_NAME"; note "rm /home/$USER_NAME"
 
 for f in etc/passwd etc/shadow etc/group etc/gshadow; do
   if [ -f "$R/$f" ]; then
-    sudo sed -i '/^ubuntu:/d' "$R/$f"
-    note "sed -i /^ubuntu:/d $f"
+    sudo sed -i "/^$USER_NAME:/d" "$R/$f"
+    note "sed -i /^$USER_NAME:/d $f"
   fi
 done
 
@@ -328,7 +346,7 @@ fi
 printf 'PARTLABEL=linux / ext4 defaults 0 1\n' | sudo tee "$R/etc/fstab" >/dev/null
 note "fstab 覆盖"
 
-if ! grep -q '^ubuntu:' "$R/etc/passwd"; then
+if ! grep -q "^$USER_NAME:" "$R/etc/passwd"; then
   for spec in "null:1:3" "zero:1:5" "random:1:8" "urandom:1:9" "tty:5:0"; do
     name="${spec%%:*}"; rest="${spec#*:}"
     maj="${rest%%:*}"; min="${rest#*:}"
@@ -336,11 +354,11 @@ if ! grep -q '^ubuntu:' "$R/etc/passwd"; then
   done
   sudo chroot "$R" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
     useradd -m -u 1000 -s /bin/bash \
-    -G sudo,video,render,audio,input,bluetooth,netdev,plugdev,adm ubuntu >>"$LOG" 2>&1 \
-    && note "useradd ubuntu (uid 1000)" || note "useradd 失败"
-  echo "ubuntu:ubuntu" | sudo chroot "$R" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin chpasswd >>"$LOG" 2>&1 \
-    && note "chpasswd ubuntu:ubuntu" || note "chpasswd ubuntu 失败"
-  echo "root:root" | sudo chroot "$R" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin chpasswd >>"$LOG" 2>&1 \
+    -G sudo,video,render,audio,input,bluetooth,netdev,plugdev,adm "$USER_NAME" >>"$LOG" 2>&1 \
+    && note "useradd $USER_NAME (uid 1000)" || note "useradd 失败"
+  printf '%s:%s\n' "$USER_NAME" "$USER_PASS" | sudo chroot "$R" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin chpasswd >>"$LOG" 2>&1 \
+    && note "chpasswd $USER_NAME:$USER_NAME" || note "chpasswd $USER_NAME 失败"
+  printf 'root:%s\n' "$ROOT_PASS" | sudo chroot "$R" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin chpasswd >>"$LOG" 2>&1 \
     && note "chpasswd root:root" || note "chpasswd root 失败"
 fi
 
@@ -596,11 +614,11 @@ chk() {
 chk "gnome-shell 存在"        "test -x $R/usr/bin/gnome-shell"
 chk "gdm3 存在"              "test -x $R/usr/sbin/gdm3 -o -x $R/usr/bin/gdm3"
 chk "rsync 存在"             "test -x $R/usr/bin/rsync"
-chk "ubuntu 用户 uid 1000"    "grep -q '^ubuntu:x:1000:' $R/etc/passwd"
-chk "ubuntu 在 sudo 组"       "grep -q '^sudo:.*ubuntu' $R/etc/group"
-chk "ubuntu 有密码条目"       "sudo grep -q '^ubuntu:' $R/etc/shadow"
-chk "ubuntu 密码非空非锁"     "! sudo grep -qE '^ubuntu:[*!]' $R/etc/shadow"
-chk "ubuntu 家目录存在"       "test -d $R/home/ubuntu"
+chk "$USER_NAME 用户 uid 1000" "grep -q ^$USER_NAME:x:1000: $R/etc/passwd"
+chk "$USER_NAME 在 sudo 组" "grep -q ^sudo:.*$USER_NAME $R/etc/group"
+chk "$USER_NAME 有密码条目" "sudo grep -q ^$USER_NAME: $R/etc/shadow"
+chk "$USER_NAME 密码非空非锁" "! sudo grep -qE ^$USER_NAME:[*!] $R/etc/shadow"
+chk "$USER_NAME 家目录存在" "test -d $R/home/$USER_NAME"
 chk "无 /etc/casper.conf"     "! test -e $R/etc/casper.conf"
 chk "machine-id 为 0 字节"    "test ! -s $R/etc/machine-id"
 chk "hostname 为 caihong"      "grep -qx caihong $R/etc/hostname"
@@ -639,8 +657,8 @@ fi
   echo '```'
   echo "gnome-shell: $(ls -l $R/usr/bin/gnome-shell 2>/dev/null || echo MISSING)"
   echo "gdm3:        $(ls -l $R/usr/sbin/gdm3 2>/dev/null || ls -l $R/usr/bin/gdm3 2>/dev/null || echo MISSING)"
-  echo "ubuntu 条目: $(grep '^ubuntu:' $R/etc/passwd 2>/dev/null || echo MISSING)"
-  echo "shadow 条目: $(sudo grep '^ubuntu:' $R/etc/shadow 2>/dev/null | cut -d: -f1,2 || echo MISSING)"
+  echo "$USER_NAME 条目: $(grep ^$USER_NAME: $R/etc/passwd 2>/dev/null || echo MISSING)"
+  echo "shadow 条目: $(sudo grep ^$USER_NAME: $R/etc/shadow 2>/dev/null | cut -d: -f1,2 || echo MISSING)"
   echo "dpkg 包数:   $(grep -c '^Package:' $R/var/lib/dpkg/status 2>/dev/null || echo 0)"
   echo "rootfs 体积: $(sudo du -sh $R 2>/dev/null | cut -f1)"
   echo '```'
@@ -828,7 +846,7 @@ STAMP=$(date -u +%Y%m%d-%H%M%S)
 TAG="v0.${STAMP:0:8}-2604-gnome-${STAMP:9}"
 V=$(grep -m1 '^sha256(raw)' "$REPORT" | awk '{print $NF}' || true)
 NOTES="GNOME 变体（官方 26.04.1 桌面 arm64 ISO + minimal.squashfs 叠层）\n\n"
-NOTES="$NOTES- 账户 ubuntu/ubuntu（uid 1000，sudo 组），root/root\n"
+NOTES="$NOTES- 账户 $USER_NAME（uid 1000，sudo 组，密码见构建输入）+ root\n"
 NOTES="$NOTES- fstab: PARTLABEL=linux / ext4 defaults 0 1\n"
 NOTES="$NOTES- raw sha256: ${V:-见报告}\n"
 NOTES="$NOTES- 根分区 30 GiB，刷入后无需 resize2fs（只有把它写进更大的分区时才需要扩）\n"
