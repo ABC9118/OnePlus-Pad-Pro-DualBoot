@@ -1,0 +1,36 @@
+name: patch-kde-accounts
+
+# 一次性：KDE 线（main.yml）的 chpasswd 早于改名执行，rootfs 里只有 ubuntu，
+# 对不存在的 chen 设密码直接失败（main.yml #47 的 "Authentication token manipulation error"）。
+# 打完补丁并校验 YAML 后自删。
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/deb-packaging
+          fetch-depth: 0
+
+      - name: 打补丁并校验
+        run: |
+          set -e
+          python3 scripts/prod/patch_kde_accounts.py
+          python3 -c "import yaml;yaml.safe_load(open('.github/workflows/main.yml'));print('YAML OK')"
+          grep -n 'TARGET=ubuntu' .github/workflows/main.yml
+
+      - name: 提交并自删
+        run: |
+          set -e
+          git config user.name caihong-bot
+          git config user.email bot@users.noreply.github.com
+          git add .github/workflows/main.yml
+          git commit -m "kde: chpasswd 目标用户按 rootfs 实况回落（改名在 pack 阶段）" || true
+          git rm -q --ignore-unmatch .github/workflows/patch-kde-accounts.yml scripts/prod/patch_kde_accounts.py
+          git commit -m "chore: 删一次性 patch workflow" || true
+          git push origin HEAD:feat/deb-packaging
