@@ -1,0 +1,7 @@
+# 内核来源锁。三条产线只认这一个文件，不再默认拉某个分支。
+# 改了 KERNEL_SHA 就必须同步改 KERNEL_RELEASE，两者对不上会只剩背光。
+KERNEL_REPO=https://github.com/Osilvfe/linux.git
+KERNEL_REF=caihong-v7.3
+KERNEL_SHA=65fe223c56b8c346bc9d0837f0c4a1a0781fc9ea
+# 必须与设备 /lib/modules 的目录名逐字一致（后缀 -dirty 是源码树本身的状态，不要删）
+KERNEL_RELEASE=7.3.0-g65fe223c56b8-dirty
