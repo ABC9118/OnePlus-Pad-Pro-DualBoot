@@ -32,6 +32,6 @@ jobs:
           git config user.email bot@users.noreply.github.com
           git add scripts/prod/gen_gnome_script.py scripts/prod/build_boot.sh scripts/prod/build_rootfs_gnome.sh
           git commit -m "rootfs: 账号参数化（USER_NAME/USER_PASS/ROOT_PASS）+ boot.img 硬断言" || true
-          git rm -q .github/workflows/patch-accounts.yml .github/workflows/patch-gen-gnome.yml scripts/prod/patch_accounts.py
+          git rm -q --ignore-unmatch .github/workflows/patch-accounts.yml .github/workflows/patch-gen-gnome.yml scripts/prod/patch_accounts.py
           git commit -m "chore: 删一次性 patch workflow" || true
           git push origin HEAD:feat/deb-packaging
