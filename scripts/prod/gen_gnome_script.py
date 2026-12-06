@@ -84,6 +84,13 @@ export USER_NAME USER_PASS ROOT_PASS
 : "${RUNNER_TEMP:=/tmp/gh-runner}"
 export RUNNER_TEMP
 mkdir -p "$RUNNER_TEMP"
+# REPORT 必须在父 shell 定：原 step 的赋值只活在子 shell 里（workflow 时代靠 GITHUB_ENV 传）
+case "$STAGE" in
+  g3) REPORT="${REPORT:-ops/g3-report.md}" ;;
+  *)  REPORT="${REPORT:-ops/g2-report.md}" ;;
+esac
+export REPORT
+
 '''
 
 CASE_BLOCK = '''case "$STAGE" in
