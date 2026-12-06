@@ -1,0 +1,39 @@
+name: patch-gen-gnome
+
+# 一次性：跑 gen_gnome_script.py 生成 scripts/prod/build_rootfs_gnome.sh，提交后自删。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  gen:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/deb-packaging
+          fetch-depth: 0
+
+      - name: 生成
+        run: |
+          set -e
+          python3 -c "import yaml" || sudo apt-get install -y -qq python3-yaml
+          python3 scripts/prod/gen_gnome_script.py
+          bash -n scripts/prod/build_rootfs_gnome.sh
+          n=$(grep -c '^# step: ' scripts/prod/build_rootfs_gnome.sh)
+          echo "step 段数 = $n"
+          [ "$n" = "16" ] || { echo "::error::段数不是 16"; exit 1; }
+          wc -l scripts/prod/build_rootfs_gnome.sh
+          sha256sum scripts/prod/build_rootfs_gnome.sh
+
+      - name: 提交并自删
+        run: |
+          set -e
+          git config user.email ci@caihong.invalid
+          git config user.name caihong-ci
+          git rm -q .github/workflows/patch-gen-gnome.yml
+          git add -A
+          git commit -m "feat(prod): 抽出 build_rootfs_gnome.sh（01 产线的实现体，逐字生成）"
+          git push origin HEAD:feat/deb-packaging

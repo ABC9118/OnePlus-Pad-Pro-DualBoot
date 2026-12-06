@@ -1,0 +1,136 @@
+name: 01-build-rootfs
+
+# 四条产线之一：出 rootfs。
+#
+# 分工：本文件只做编排（红线 ≤150 行），逻辑在 scripts/prod/ 下。
+#   gnome → scripts/prod/build_rootfs_gnome.sh
+#           （由 scripts/prod/gen_gnome_script.py 从旧 build-gnome-image.yml 逐字生成，
+#             改逻辑请改旧 workflow 后重跑生成器，别手改生成物）
+#   kde   → 尚未接入（P4.2），这里显式报错，不会静默出一份空镜像
+#
+# 与旧 build-gnome-image.yml 的关系：双轨。旧 workflow 保留到 04 跑通一次、
+# 两边 sha256 逐资产相同为止。
+
+on:
+  workflow_dispatch:
+    inputs:
+      desktop:
+        description: '桌面环境（kde 尚未接入）'
+        type: choice
+        required: true
+        default: gnome
+        options: [gnome, kde]
+      ubuntu_version:
+        description: 'Ubuntu 版本'
+        type: choice
+        required: true
+        default: '26.04'
+        options: ['26.04', '24.04']
+      stage:
+        description: 'g2=叠层与清理（只验）；g3=装 deb + sparse + 发布'
+        type: choice
+        required: false
+        default: g2
+        options: [g2, g3]
+      iso_url:
+        description: 'ISO 直链（留空用 cdimage 默认）'
+        type: string
+        required: false
+        default: ''
+      stack_standard:
+        description: '是否叠 minimal.standard.squashfs（完整桌面，+488M 压缩）'
+        type: boolean
+        required: false
+        default: false
+      deb_tag:
+        description: 'caihong-debs 的 Release tag（g3 用）'
+        type: string
+        required: false
+        default: ''
+      publish:
+        description: 'g3 是否建 Release'
+        type: boolean
+        required: false
+        default: true
+  workflow_call:
+    inputs:
+      desktop:
+        type: string
+        required: false
+        default: gnome
+      ubuntu_version:
+        type: string
+        required: false
+        default: '26.04'
+      stage:
+        type: string
+        required: false
+        default: g2
+      iso_url:
+        type: string
+        required: false
+        default: ''
+      stack_standard:
+        type: boolean
+        required: false
+        default: false
+      deb_tag:
+        type: string
+        required: false
+        default: ''
+      publish:
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: 01-build-rootfs-${{ inputs.desktop }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ inputs.desktop }} ${{ inputs.stage }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/deb-packaging
+          fetch-depth: 0
+
+      - name: 前置断言
+        run: |
+          set -e
+          [ "${{ inputs.ubuntu_version }}" = "26.04" ] || {
+            echo '::error::目前只支持 26.04（24.04 走 main.yml 的旧路径）'; exit 1; }
+          [ "${{ inputs.desktop }}" = "gnome" ] || {
+            echo '::error::kde 产线还没接进 01（P4.2）。KDE 请继续用 main.yml，双轨期两套都在。'; exit 1; }
+          test -f scripts/prod/build_rootfs_gnome.sh || {
+            echo '::error::缺 scripts/prod/build_rootfs_gnome.sh'; exit 1; }
+          bash -n scripts/prod/build_rootfs_gnome.sh
+          echo "step 段数 = $(grep -c '^# step: ' scripts/prod/build_rootfs_gnome.sh)"
+
+      - name: 装配（调脚本）
+        env:
+          STAGE: ${{ inputs.stage }}
+          ISO_URL: ${{ inputs.iso_url }}
+          STACK_STANDARD: ${{ inputs.stack_standard }}
+          DEB_TAG: ${{ inputs.deb_tag }}
+          PUBLISH: ${{ inputs.publish }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          echo "stage=$STAGE desktop=${{ inputs.desktop }} version=${{ inputs.ubuntu_version }}"
+          bash scripts/prod/build_rootfs_gnome.sh
+
+      - name: 报告摘要
+        if: always()
+        run: |
+          for f in ops/g3-report.md ops/g2-report.md; do
+            [ -s "$f" ] || continue
+            echo "===== $f =====" >> "$GITHUB_STEP_SUMMARY"
+            tail -60 "$f" >> "$GITHUB_STEP_SUMMARY"
+          done
