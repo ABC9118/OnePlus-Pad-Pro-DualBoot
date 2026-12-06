@@ -1,4 +1,4 @@
-# GNOME g3 报告 2026-12-06T11:16:39Z
+# GNOME g3 报告 2026-12-06T12:33:53Z
 
 ## 环境
 ```
@@ -56,7 +56,7 @@ casper squashfs 层数: 21
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   43G  102G  30% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 700021 18829707    4% /
+/dev/root      19529728 700025 18829703    4% /
 ```
 
 ## squashfs 层
@@ -71,14 +71,14 @@ Filesystem       Inodes  IUsed    IFree IUse% Mounted on
 
 ## 底包
 ```
-用时 131s
+用时 125s
 体积 8.4G
 文件数 179966
 ```
 
 ## 叠层 zh
 ```
-用时 1s
+用时 2s
 体积 8.5G
 cp 提示行数 63
 cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-gnome-fr-base' with non-directory
@@ -98,16 +98,16 @@ rootfs: 8.5G
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   51G   94G  36% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 880653 18649075    5% /
+/dev/root      19529728 880657 18649071    5% /
 ```
 
 ## 清理日志
 ```
-rm /home/ubuntu
-sed -i /^ubuntu:/d etc/passwd
-sed -i /^ubuntu:/d etc/shadow
-sed -i /^ubuntu:/d etc/group
-sed -i /^ubuntu:/d etc/gshadow
+rm /home/chen
+sed -i /^chen:/d etc/passwd
+sed -i /^chen:/d etc/shadow
+sed -i /^chen:/d etc/group
+sed -i /^chen:/d etc/gshadow
 rm autologin
 strip AutomaticLogin in gdm3/custom.conf
 rm xdg autostart live 项
@@ -115,9 +115,9 @@ rm ubiquity / casper
 hostname=caihong, machine-id 清空
 resolv.conf 软链保留: ../run/systemd/resolve/stub-resolv.conf
 fstab 覆盖
-useradd ubuntu (uid 1000)
+useradd chen (uid 1000)
 BAD PASSWORD: The password is shorter than 8 characters
-chpasswd ubuntu:ubuntu
+chpasswd chen:chen
 BAD PASSWORD: The password is shorter than 8 characters
 chpasswd root:root
 Created symlink /home/runner/work/_temp/rootfs/etc/systemd/system/default.target → /usr/lib/systemd/system/graphical.target.
@@ -205,9 +205,9 @@ rootfs: 11G
 
 ## 安装日志（尾部）
 ```
-Get:3 /tmp/appdebs/code.deb code arm64 1.149.0-1796167586 [260 MB]
+Get:3 http://archive.ubuntu.com/ubuntu resolute-updates/main arm64 socat arm64 1.8.1.1-1ubuntu0.1 [399 kB]
 Preconfiguring packages ...
-Fetched 399 kB in 1s (311 kB/s)
+Fetched 399 kB in 1s (312 kB/s)
 E: Can not write log (Is /dev/pts mounted?) - posix_openpt (2: No such file or directory)
 Selecting previously unselected package google-chrome-stable.
 (Reading database ... 160433 files and directories currently installed.)
@@ -254,11 +254,11 @@ gnome-terminal 已移除
 | gnome-shell 存在 | PASS |
 | gdm3 存在 | PASS |
 | rsync 存在 | PASS |
-| ubuntu 用户 uid 1000 | PASS |
-| ubuntu 在 sudo 组 | PASS |
-| ubuntu 有密码条目 | PASS |
-| ubuntu 密码非空非锁 | PASS |
-| ubuntu 家目录存在 | PASS |
+| chen 用户 uid 1000 | PASS |
+| chen 在 sudo 组 | PASS |
+| chen 有密码条目 | PASS |
+| chen 密码非空非锁 | PASS |
+| chen 家目录存在 | PASS |
 | 无 /etc/casper.conf | PASS |
 | machine-id 为 0 字节 | PASS |
 | hostname 为 caihong | PASS |
@@ -292,32 +292,32 @@ gnome-terminal 已移除
 ```
 gnome-shell: -rwxr-xr-x 1 root root 68360 Jul 30 08:18 /home/runner/work/_temp/rootfs/usr/bin/gnome-shell
 gdm3:        -rwxr-xr-x 1 root root 396056 Jun 22 16:05 /home/runner/work/_temp/rootfs/usr/sbin/gdm3
-ubuntu 条目: ubuntu:x:1000:1000::/home/ubuntu:/bin/bash
-shadow 条目: ubuntu:$y$j9T$4TmQOSv3xINgc4WqPrtYx/$FVQ4PtdItfN42b3H2zdlQwfMuMZZlF3auzbP7YT0qH.
+chen 条目: chen:x:1000:1000::/home/chen:/bin/bash
+shadow 条目: chen:$y$j9T$6PdtQDluyvOVqEdv5Yoeq/$iHEy8aplkdRTID0xoloZd63pLWqOKBf1VS/6Ite3eO3
 dpkg 包数:   1563
 rootfs 体积: 11G
 ```
 
 ## sparse 产物
 ```
-USED  bytes : 11158593536
+USED  bytes : 11158626304
 raw   bytes : 32212254720
 raw   human : 30G
 label       : linux
 sparse      : 11G
-sha256(raw) : 9cfe97d300f955943fbf76d7845e1d7ec06366cca6386a9e3e6824a86f56688a
-harden 1    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 34 non-RAW chunks (154577 metadata blocks -> CHUNK_RAW), chunks 855 -> 866, size=11092.4 MiB
-harden 2    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 0 non-RAW chunks (0 metadata blocks -> CHUNK_RAW), chunks 866 -> 866, size=11092.4 MiB
+sha256(raw) : 922c24f4557a9399fffb3cc10f4f2f65828177ca23402a28bade34383ce86157
+harden 1    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 34 non-RAW chunks (154576 metadata blocks -> CHUNK_RAW), chunks 856 -> 867, size=11092.4 MiB
+harden 2    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 0 non-RAW chunks (0 metadata blocks -> CHUNK_RAW), chunks 867 -> 867, size=11092.4 MiB
 ```
 
 ## 分卷
 ```
--rw-r--r-- 1 runner runner  372 Dec  6 11:43 SHA256SUMS.gnome
--rw-r--r-- 1 runner runner 1.9G Dec  6 11:43 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
--rw-r--r-- 1 runner runner 1.9G Dec  6 11:43 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
--rw-r--r-- 1 runner runner 942M Dec  6 11:43 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+-rw-r--r-- 1 runner runner  372 Dec  6 13:00 SHA256SUMS.gnome
+-rw-r--r-- 1 runner runner 1.9G Dec  6 12:59 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+-rw-r--r-- 1 runner runner 1.9G Dec  6 12:59 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+-rw-r--r-- 1 runner runner 942M Dec  6 12:59 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
 ---
-b097775d75ececdfc272d409f87597140e56c6c66f29b048a7eba0dd6e415a10  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
-279b7f5b5b130dcd381e1d9713531b95c1dd55bed06f3ee6efcb468271566f39  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
-27d641fb274ec09bcd80a161ca6a0eae4a8f113142c39ecfb9d3c2839b85f2ee  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+547013668c6a51b6c9722966f04ead354ab922bf2864faccc54b9357ad597a4b  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+1a72a59ffc6487e3944dfa688d523709c6776a570c6fe23cf8e537f77087e682  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+4589333e49cc5e7065202a32c435fde7e9fd2e601a6b30ccfb8ff12fecf9c4c5  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
 ```
