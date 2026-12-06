@@ -1,4 +1,4 @@
-# GNOME g3 报告 2026-12-06T01:34:31Z
+# GNOME g3 报告 2026-12-06T02:09:49Z
 
 ## 环境
 ```
@@ -17,7 +17,7 @@ base    : casper/minimal.squashfs
 locale  : casper/minimal.zh.squashfs
 standard: false
 deb_tag : apt-0.20261206.2
-publish : true
+publish : false
 part    : 1900M
 ```
 
@@ -56,7 +56,7 @@ casper squashfs 层数: 21
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   43G  102G  30% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 700017 18829711    4% /
+/dev/root      19529728 700018 18829710    4% /
 ```
 
 ## squashfs 层
@@ -71,14 +71,14 @@ Filesystem       Inodes  IUsed    IFree IUse% Mounted on
 
 ## 底包
 ```
-用时 128s
+用时 127s
 体积 8.4G
 文件数 179966
 ```
 
 ## 叠层 zh
 ```
-用时 2s
+用时 1s
 体积 8.5G
 cp 提示行数 63
 cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-gnome-fr-base' with non-directory
@@ -98,7 +98,7 @@ rootfs: 8.5G
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   51G   94G  36% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 880649 18649079    5% /
+/dev/root      19529728 880650 18649078    5% /
 ```
 
 ## 清理日志
@@ -293,36 +293,31 @@ gnome-terminal 已移除
 gnome-shell: -rwxr-xr-x 1 root root 68360 Jul 30 08:18 /home/runner/work/_temp/rootfs/usr/bin/gnome-shell
 gdm3:        -rwxr-xr-x 1 root root 396056 Jun 22 16:05 /home/runner/work/_temp/rootfs/usr/sbin/gdm3
 ubuntu 条目: ubuntu:x:1000:1000::/home/ubuntu:/bin/bash
-shadow 条目: ubuntu:$y$j9T$3F.JDrfuzOz1lINuz9l1x0$tcRLe2sWfPjYFCEwxK2z1O2MB7YlNUKZvgu4gztszB1
+shadow 条目: ubuntu:$y$j9T$In4W2vMUTNsVdfamTE61X1$4G55vDXxtAsPfw74dpkqK.8m19GHUVoeb97w/36XRA0
 dpkg 包数:   1563
 rootfs 体积: 11G
 ```
 
 ## sparse 产物
 ```
-USED  bytes : 11158634496
+USED  bytes : 11158581248
 raw   bytes : 32212254720
 raw   human : 30G
 label       : linux
 sparse      : 11G
-sha256(raw) : cd79f7175765d699d3892f9d786c048ff0e3e47d5b89211e19c20e2416b651d8
+sha256(raw) : b0cd5a5824767e65a00d5731f0a5c351c4fd1b6c55b9990c675dbea785edf3db
 harden 1    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 34 non-RAW chunks (154577 metadata blocks -> CHUNK_RAW), chunks 855 -> 866, size=11092.4 MiB
 harden 2    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 0 non-RAW chunks (0 metadata blocks -> CHUNK_RAW), chunks 866 -> 866, size=11092.4 MiB
 ```
 
 ## 分卷
 ```
--rw-r--r-- 1 runner runner  372 Dec  6 01:59 SHA256SUMS.gnome
--rw-r--r-- 1 runner runner 1.9G Dec  6 01:59 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
--rw-r--r-- 1 runner runner 1.9G Dec  6 01:59 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
--rw-r--r-- 1 runner runner 942M Dec  6 01:59 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+-rw-r--r-- 1 runner runner  372 Dec  6 02:37 SHA256SUMS.gnome
+-rw-r--r-- 1 runner runner 1.9G Dec  6 02:37 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+-rw-r--r-- 1 runner runner 1.9G Dec  6 02:37 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+-rw-r--r-- 1 runner runner 942M Dec  6 02:37 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
 ---
-50cda8e23ea7068f8e5ab648a8cf3a2bf4fdca0877f50b42ec32dddb833b8413  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
-d484e7de57f650c98883cb6bd3fce7cf04eec54f3d1cf5a9da8a385c26025071  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
-725ba52813ccc05156a9fd5df024ed2ace7bf0b1d7b5b7cac6b5f084aacc148e  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
-```
-
-## Release
-```
-tag: v0.20261206-2604-gnome-015950
+93eacb0bbe6e3c7553a58481718877a198f62a3b59c9a3cfc5ef8a3228e18751  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+7dbe26e5c5ece915d138d1e4473a3d34735a40992766ad1e3fe58dc98e32bf2b  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+a7f965ed3b0522fe734b7e658af249d19781b7a231a6107d9c2fbd2b8be12ddf  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
 ```
