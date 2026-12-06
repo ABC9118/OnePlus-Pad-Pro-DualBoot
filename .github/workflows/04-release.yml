@@ -10,6 +10,9 @@ name: 04-release
 # KDE 档：01 的 KDE 是转调 main.yml（24.04 走上游脚本，26.04 走 deb 装配），
 # 默认不跑，用 with_kde 打开。双轨期 KDE 尚未真机验证，所以它不阻塞常规发版，
 # 失败只在 04 的日志里显形，不拦 publish（publish 只等 gnome + boot + apk）。
+#
+# permissions 必须给 actions: write —— 01 自己要 actions: write（它用 gh 触发 main.yml），
+# 被调 workflow 的权限不能超过调用方，否则整个 04 在启动时就报 invalid workflow。
 
 on:
   workflow_dispatch:
@@ -47,7 +50,7 @@ on:
 
 permissions:
   contents: write
-  actions: read
+  actions: write
 
 concurrency:
   group: 04-release
