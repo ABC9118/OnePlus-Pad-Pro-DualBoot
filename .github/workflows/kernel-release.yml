@@ -1,7 +1,7 @@
 name: kernel-release
 
 # 把 mainline-kernel 产出的 Image + dtb 打成 Android boot v2，
-# 参数照抄 scripts/build_kernel_snapd.sh（base/offsets/pagesize/header_version），
+# 打包参数与 cmdline 已收敛到 config/boot-params.env 与 config/cmdline.txt（P2）。
 # 然后把 boot.img 追加到 rootfs 的那个 release 里，做到「一个版本一个 release」。
 # 前提：目标 release 已存在。
 #
@@ -71,9 +71,11 @@ jobs:
       - name: 校验 cmdline
         run: |
           set -e
-          f=config/caihong-direct-root-cmdline.txt
+          # 唯一真相是 config/cmdline.txt；旧文件名只是兼容
+          f=config/cmdline.txt
+          [ -f "$f" ] || f=config/caihong-direct-root-cmdline.txt
           if [ ! -f "$f" ]; then
-            echo '::error::缺少 config/caihong-direct-root-cmdline.txt，不能凭空造 cmdline'
+            echo '::error::缺少 config/cmdline.txt，不能凭空造 cmdline'
             exit 1
           fi
           tr -d '\r\n' < "$f" > /tmp/cmdline.txt
@@ -83,20 +85,22 @@ jobs:
         run: |
           set -e
           mkdir -p out/boot
+          # 打包参数只有一处真相：config/boot-params.env
+          set -a; . ./config/boot-params.env; set +a
           python3 tools/mkbootimg/mkbootimg.py \
             --kernel out/kernel/Image \
             --dtb out/kernel/sm8650-oneplus-caihong.dtb \
             --cmdline "$(cat /tmp/cmdline.txt)" \
-            --base 0x0 \
-            --kernel_offset 0x8000 \
-            --ramdisk_offset 0x1000000 \
-            --second_offset 0xf00000 \
-            --tags_offset 0x100 \
-            --dtb_offset 0x4000000 \
-            --pagesize 4096 \
-            --header_version 2 \
-            --os_version 16.0.0 \
-            --os_patch_level 2026-06 \
+            --base "$BOOT_BASE" \
+            --kernel_offset "$BOOT_KERNEL_OFFSET" \
+            --ramdisk_offset "$BOOT_RAMDISK_OFFSET" \
+            --second_offset "$BOOT_SECOND_OFFSET" \
+            --tags_offset "$BOOT_TAGS_OFFSET" \
+            --dtb_offset "$BOOT_DTB_OFFSET" \
+            --pagesize "$BOOT_PAGESIZE" \
+            --header_version "$BOOT_HEADER_VERSION" \
+            --os_version "$BOOT_OS_VERSION" \
+            --os_patch_level "$BOOT_OS_PATCH_LEVEL" \
             --output out/boot/caihong-boot-linux.img
           ls -lh out/boot/
 
