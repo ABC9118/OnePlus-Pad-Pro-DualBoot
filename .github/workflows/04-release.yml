@@ -124,11 +124,28 @@ jobs:
 
       - name: 下载 KDE rootfs
         if: needs.rootfs-kde.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          pattern: caihong-ubuntu*-kde-*
-          path: dist/kde
-          merge-multiple: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # KDE 档由 01 转调 main.yml，产物留在 main.yml 那次 run 的 artifact 里，
+          # 不在本 run —— download-artifact@v4 只能看见本 run，所以按 run 列表反查。
+          mkdir -p dist/kde
+          found=0
+          for RID in $(gh run list --workflow=main.yml --branch "$GITHUB_REF_NAME" \
+                 --status success --limit 5 --json databaseId --jq '.[].databaseId'); do
+            NAME="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RID/artifacts" \
+                      --jq '.artifacts[] | select(.name|startswith("caihong-ubuntu")) | select(.name|contains("-kde-")) | .name' | head -1)"
+            [ -n "$NAME" ] || continue
+            echo "从 main.yml run $RID 取 KDE artifact：$NAME"
+            gh run download "$RID" --name "$NAME" --dir dist/kde
+            found=1
+            break
+          done
+          [ "$found" = 1 ] || { echo "::error::main.yml 最近 5 次成功 run 里都没有 KDE rootfs artifact"; exit 1; }
+          # main.yml 的 artifact 同时带 boot.img，dist/boot 已有一份，留着会触发发布脚本的资产重名
+          rm -f dist/kde/caihong-boot-linux.img dist/kde/RELEASE_NOTES.md dist/kde/SHA256SUMS
+          ls -lh dist/kde
 
       - name: 汇总并发版（调脚本）
         env:
