@@ -1,24 +1,25 @@
 name: mainline-kernel
 
 # caihong（OPD2404 / SM8650）整内核构建
-# 与仓库 scripts/build_kernel_snapd.sh 保持一致：同一棵源码树、同一份 defconfig、同一套 mkbootimg 参数。
+# 内核来源与版本号只认 config/kernel.lock：仓库、ref、40 位 sha、kernelrelease 都在一处。
 # 只产出 Image / dtb / config，不接触设备，不写任何分区。
+# CI 用官方 apt 源，不注入镜像站。
 
 on:
   workflow_dispatch:
     inputs:
       kernel_repo:
-        description: '内核仓库'
-        required: true
-        default: 'https://github.com/Osilvfe/linux.git'
+        description: '内核仓库（留空读 config/kernel.lock 的 KERNEL_REPO）'
+        required: false
+        default: ''
       kernel_ref:
-        description: '分支或 tag（留空=仓库默认分支）'
+        description: '分支或 tag（留空读 config/kernel.lock 的 KERNEL_REF）'
         required: false
-        default: 'caihong-v7.3'
+        default: ''
       localversion:
-        description: 'LOCALVERSION（要和设备 /lib/modules 的 vermagic 对齐）'
+        description: 'LOCALVERSION 或完整 kernelrelease（留空读 config/kernel.lock 的 KERNEL_RELEASE）'
         required: false
-        default: '-g65fe223c56b8-dirty'
+        default: ''
       build_modules:
         description: '同时编译模块'
         type: boolean
@@ -35,11 +36,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Use USTC apt mirror
+      - name: 读 config（唯一真相）
         run: |
-          for f in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list; do
-            [ -f "$f" ] && sudo sed -i 's|http://archive.ubuntu.com|https://mirrors.ustc.edu.cn|g; s|http://security.ubuntu.com|https://mirrors.ustc.edu.cn|g' "$f" || true
-          done
+          set -e
+          set -a; . ./config/kernel.lock; set +a
+          REPO="${{ inputs.kernel_repo }}"; REPO="${REPO:-$KERNEL_REPO}"
+          REF="${{ inputs.kernel_ref }}"; REF="${REF:-$KERNEL_REF}"
+          LVIN="${{ inputs.localversion }}"
+          FULL="${LVIN:-$KERNEL_RELEASE}"
+          case "$FULL" in
+            7.3.0*) LV="${FULL#7.3.0}" ;;
+            *) LV="$FULL" ;;
+          esac
+          {
+            echo "KERNEL_REPO=$REPO"
+            echo "KERNEL_REF=$REF"
+            echo "KERNEL_SHA=$KERNEL_SHA"
+            echo "LV=$LV"
+            echo "KR_WANT=7.3.0${LV}"
+          } >> "$GITHUB_ENV"
+          echo "repo=$REPO"
+          echo "ref=$REF"
+          echo "sha=$KERNEL_SHA"
+          echo "kernelrelease 目标 = 7.3.0${LV}"
 
       - name: Install cross toolchain
         run: |
@@ -49,15 +68,26 @@ jobs:
             bison flex bc libssl-dev libelf-dev libncurses-dev rsync kmod cpio \
             device-tree-compiler git python3 zstd
 
-      - name: Fetch kernel
+      - name: Fetch kernel（钉住 sha）
         run: |
           set -e
-          REF="${{ inputs.kernel_ref }}"
-          if [ -n "$REF" ]; then
-            git clone --depth 1 --branch "$REF" "${{ inputs.kernel_repo }}" kernel/linux
+          if [ -n "$KERNEL_REF" ]; then
+            git clone --depth 1 --branch "$KERNEL_REF" "$KERNEL_REPO" kernel/linux
           else
-            git clone --depth 1 "${{ inputs.kernel_repo }}" kernel/linux
+            git clone --depth 1 "$KERNEL_REPO" kernel/linux
           fi
+          HEAD="$(git -C kernel/linux rev-parse HEAD)"
+          if [ -n "$KERNEL_SHA" ] && [ "$HEAD" != "$KERNEL_SHA" ]; then
+            echo "::warning::HEAD=$HEAD 与 config/kernel.lock 的 $KERNEL_SHA 不一致，按 lock 取该提交"
+            git -C kernel/linux fetch --depth 1 origin "$KERNEL_SHA"
+            git -C kernel/linux checkout -q FETCH_HEAD
+            HEAD="$(git -C kernel/linux rev-parse HEAD)"
+          fi
+          if [ -n "$KERNEL_SHA" ] && [ "$HEAD" != "$KERNEL_SHA" ]; then
+            echo "::error::源码不是 lock 里的 $KERNEL_SHA（实际 $HEAD），构建不可复现"
+            exit 1
+          fi
+          echo "$HEAD" | tee kernel/linux.sha
           git -C kernel/linux log -1 --format='%H%n%cd%n%s' | tee kernel/linux.commit
           echo "=== 这棵树里有没有 caihong ==="
           ls -l kernel/linux/drivers/gpu/drm/panel/panel-novatek-nt36532.c 2>/dev/null || true
@@ -118,7 +148,7 @@ jobs:
           # 别用 scripts/config 传这个值：它是以 '-' 开头的（-g65fe…），会被当成命令行选项
           # 吞掉，结果是 LOCALVERSION 空、LOCALVERSION_AUTO 还开着 → vermagic 变成
           # 7.3.0-g<本地提交>-dirty，和 rootfs 里的模块照样对不上。直接改 .config。
-          LV="${{ inputs.localversion }}"
+          # LV 由「读 config」那步从 kernel.lock 带进来，不再靠人填
           if [ -n "$LV" ]; then
             sed -i "s|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=\"$LV\"|" .config
             sed -i 's|^CONFIG_LOCALVERSION_AUTO=.*|# CONFIG_LOCALVERSION_AUTO is not set|' .config
@@ -152,7 +182,6 @@ jobs:
         run: |
           cd kernel/linux
           # 和 Configure 里同一个值：utsrelease.h 由 KERNELRELEASE 生成，vermagic 跟着它走
-          KR_WANT="7.3.0${{ inputs.localversion }}"
           echo "编译时钉住 KERNELRELEASE=$KR_WANT"
           make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
                KERNELRELEASE="$KR_WANT" Image dtbs qcom/sm8650-oneplus-caihong.dtb
@@ -178,8 +207,10 @@ jobs:
           cp kernel/linux/System.map "$out/" 2>/dev/null || true
           {
             echo "kernel: $(cat kernel/linux.commit)"
-            echo "repo: ${{ inputs.kernel_repo }}"
-            echo "ref: ${{ inputs.kernel_ref }}"
+            echo "sha: $(cat kernel/linux.sha 2>/dev/null || echo 未知)"
+            echo "lock: config/kernel.lock"
+            echo "repo: $KERNEL_REPO"
+            echo "ref: $KERNEL_REF"
             echo "vermagic: $(cat kernel/kernelrelease.txt 2>/dev/null)"
             echo "image_size: $(stat -c%s kernel/linux/arch/arm64/boot/Image)"
             echo "原厂 boot_b 里的 Image: 45988352 B（参考值）"
