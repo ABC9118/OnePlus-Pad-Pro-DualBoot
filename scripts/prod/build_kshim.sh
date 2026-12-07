@@ -206,6 +206,31 @@ if ram != 0:
 print('原厂 boot.img: v4、空 ramdisk，可用于打补丁')
 PY
 
+  # 原厂 boot.img 是整分区 dd 出来的（201,326,592 字节，尾部全是填充），
+  # 而打包器会沿用输入容器的长度：直接喂它，输出的 boot.img 就和分区一样大（192 MiB），
+  # boot_a 装不下。按 v4 头部算出真实长度，截断成「最小容器」再交给打包器。
+  python3 - "$STOCK" <<'PY'
+import os, sys
+p = sys.argv[1]
+with open(p, 'rb') as f:
+    h = f.read(4096)
+page = 4096
+ks = int.from_bytes(h[8:12], 'little')
+rs = int.from_bytes(h[12:16], 'little')
+hs = int.from_bytes(h[20:24], 'little')
+need = page + ((ks + page - 1) // page) * page + ((rs + page - 1) // page) * page
+real = os.path.getsize(p)
+print(f'stock boot.img: {real} 字节，按头部真实长度 {need} 字节'
+      f'（header_size={hs}, kernel={ks}, ramdisk={rs}）')
+if need > real:
+    sys.exit('头部声明的长度比文件还大，原厂镜像本身就不完整')
+if need < page + ks:
+    sys.exit(f'算出来的长度 {need} 比内核本身还小，头部解析错了')
+with open(p, 'r+b') as f:
+    f.truncate(need)
+print(f'已截断为 {os.path.getsize(p)} 字节')
+PY
+
   # 工具链镜像 id 要覆盖到 kShimC 源码树里的 inputs/toolchain.json，
   # 不是本仓的路径——上游把镜像 id 钉在它自己的仓库根下。
   TOOLCHAIN_JSON="$WORK/inputs/toolchain.json"
@@ -250,6 +275,7 @@ PY
       --out "$REPO_ROOT/$OUT/boot" )
   test -f "$OUT/boot/boot.img" || red "打包器没输出 boot.img"
   cp "$OUT/boot/boot.img" "$OUT/boot_kshim.img"
+  head -c 8 "$OUT/boot_kshim.img" | grep -q "ANDROID!" || red "产出的 boot_kshim.img 头不是 ANDROID!"
   SZ=$(stat -c%s "$OUT/boot_kshim.img")
   echo "boot_kshim.img = $SZ 字节" | tee "$OUT/boot-size.txt"
   # boot_a 是 96 MiB 级分区，超过就刷不进去，提前红
