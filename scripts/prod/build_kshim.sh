@@ -206,20 +206,26 @@ if ram != 0:
 print('原厂 boot.img: v4、空 ramdisk，可用于打补丁')
 PY
 
+  # 工具链镜像 id 要覆盖到 kShimC 源码树里的 inputs/toolchain.json，
+  # 不是本仓的路径——上游把镜像 id 钉在它自己的仓库根下。
+  TOOLCHAIN_JSON="$WORK/inputs/toolchain.json"
+  [ -f "$TOOLCHAIN_JSON" ] || red "kShimC 源码里没有 inputs/toolchain.json（上游布局变了？）"
+
   if [ -z "$KSHIM_TOOLCHAIN_IMAGE" ]; then
     say "构建工具链镜像"
     docker build -q -t kshim-toolchain:ci \
       --build-arg BASE="$KSHIM_TOOLCHAIN_BASE" -f docker/kshim-toolchain.Dockerfile . >/dev/null
     KSHIM_TOOLCHAIN_IMAGE=$(docker image inspect -f '{{.Id}}' kshim-toolchain:ci)
-    python3 - "$KSHIM_TOOLCHAIN_IMAGE" <<'PY'
-import json, sys
-p = 'inputs/toolchain.json'
-d = json.load(open(p))
-d['image_id'] = sys.argv[1]
-json.dump(d, open(p, 'w'), indent=2)
-print('toolchain image_id ->', sys.argv[1])
-PY
   fi
+
+  python3 - "$TOOLCHAIN_JSON" "$KSHIM_TOOLCHAIN_IMAGE" <<'PY'
+import json, sys
+p, image = sys.argv[1], sys.argv[2]
+d = json.load(open(p))
+d['image_id'] = image
+json.dump(d, open(p, 'w'), indent=2)
+print('toolchain image_id ->', image)
+PY
 
   REPO_ROOT="$PWD"
   ( cd "$WORK" && python3 tools/build_boot_tools.py --mode "$KSHIM_MODE" --out _build/ext4-tools )

@@ -1,0 +1,30 @@
+name: 05-selfcheck
+
+# 05 的推送自检：动了产线脚本 / 参数 / 工具链 / 原厂镜像就自动跑一次完整链（含 boot_kshim）。
+# 目的只有一个：改完立刻出结果，不用等人去点 Run workflow。
+# 手动触发仍然走 05-build-kshim 本体（那里可以选 with_boot / kernel_run_id）。
+
+on:
+  push:
+    paths:
+      - 'scripts/prod/build_kshim.sh'
+      - 'config/kshim.env'
+      - 'config/partitions.env'
+      - 'config/cmdline.txt'
+      - 'docker/kshim-toolchain.Dockerfile'
+      - 'stock/boot.zip'
+      - '.github/workflows/05-selfcheck.yml'
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: 05-build-kshim
+  cancel-in-progress: false
+
+jobs:
+  full:
+    uses: ./.github/workflows/05-build-kshim.yml
+    with:
+      with_boot: true
