@@ -120,8 +120,8 @@ class BootFlasher(context: Context) {
     private fun parseDefaultTarget(file: File): Int {
         if (!file.exists() || file.length() != KshimState.FILE_BYTES.toLong()) return KshimState.TARGET_MANIFEST
         val bytes = file.readBytes()
-        val (_, slot) = KshimState.parseSeq(bytes)
-        val from = if (slot == 1) KshimState.SLOT_BYTES else 0
+        val parsed = KshimState.parseSeq(bytes)
+        val from = if (parsed.second == 1) KshimState.SLOT_BYTES else 0
         val text = String(bytes, from, KshimState.SLOT_BYTES, Charsets.US_ASCII)
         return when (Regex("(?m)^default_target=(\\w+)$").find(text)?.groupValues?.get(1)) {
             "linux" -> KshimState.TARGET_LINUX
@@ -233,7 +233,7 @@ class BootFlasher(context: Context) {
     }
 
     private fun inspectScript(probePath: String): String = buildString {
-        append("P=").append(PART).append("; [ -e \"$P\" ] || P=").append(PART_ALT).append("; ")
+        append("P=").append(PART).append("; [ -e \"\$P\" ] || P=").append(PART_ALT).append("; ")
         append("M=").append(MOUNT_DIR).append("; ")
         append("echo part=\$(blockdev --getsize64 \"\$P\" 2>/dev/null); ")
         append("rm -f ").append(probePath).append("; ")
@@ -262,7 +262,7 @@ class BootFlasher(context: Context) {
 
     private fun writeScript(payloadPath: String): String = buildString {
         append(rescueBackupScript()).append("; ")
-        append("P=").append(PART).append("; [ -e \"$P\" ] || P=").append(PART_ALT).append("; ")
+        append("P=").append(PART).append("; [ -e \"\$P\" ] || P=").append(PART_ALT).append("; ")
         append("M=").append(MOUNT_DIR).append("; ")
         append("mkdir -p \"\$M\"; ")
         append("grep -q \" \$M \" /proc/mounts && umount \"\$M\" 2>/dev/null; ")
