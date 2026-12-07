@@ -1,0 +1,136 @@
+name: 05-build-kshim
+
+# 五条产线之五：kShimC 外置启动。
+#
+# 与 02 的区别：02 把内核塞进 boot.img（单 boot_a 换内核那套，要擦 dtbo_a）；
+# 05 把内核放进独立 ext4 分区 ARMADA_BOOT，boot.img 只留 Android 内核 + 菜单运行体。
+# 两条产线并行存在，互不覆盖：02 出 caihong-boot-linux.img，05 出 ARMADA_BOOT.img。
+#
+# 分级产物：
+#   ARMADA_BOOT.img   默认产出，P2 分完区就能刷，不依赖 boot.img 改造。
+#   boot_kshim.img    传 with_boot=true 才产出，依赖 caihong 设备适配（见 docs/P3-KSHIM.md）。
+#
+# 逻辑在 scripts/prod/build_kshim.sh，本文件只做编排。
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_run_id:
+        description: 'mainline-kernel 的 run id（留空=自动取最近一次成功的）'
+        type: string
+        required: false
+        default: ''
+      with_boot:
+        description: '同时构建 boot_kshim.img（实验，需 stock/boot.zip + 设备适配）'
+        type: boolean
+        required: false
+        default: false
+      release_tag:
+        description: '要追加到的 release tag（留空=只出 artifact，不发版）'
+        type: string
+        required: false
+        default: ''
+  workflow_call:
+    inputs:
+      kernel_run_id:
+        type: string
+        required: false
+        default: ''
+      with_boot:
+        type: boolean
+        required: false
+        default: false
+      release_tag:
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: 05-build-kshim
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/deb-packaging
+          fetch-depth: 0
+
+      - name: 前置断言
+        run: |
+          set -e
+          for f in config/kshim.env config/partitions.env config/cmdline.txt scripts/prod/build_kshim.sh; do
+            test -f "$f" || { echo "::error::缺 $f"; exit 1; }
+          done
+          command -v mkfs.ext4 >/dev/null || { echo '::error::缺 e2fsprogs'; exit 1; }
+          bash -n scripts/prod/build_kshim.sh
+          echo "--- kshim 参数 ---"; grep -v '^#' config/kshim.env | grep . || true
+          echo "--- 分区真源 ---"; grep -E 'ARMADA_BOOT|LINUX_(START|END)' config/partitions.env
+          if [ "${{ inputs.with_boot }}" = "true" ]; then
+            test -f stock/boot.zip || { echo '::error::with_boot=true 但没有 stock/boot.zip'; exit 1; }
+          fi
+
+      - name: 构建 ARMADA_BOOT
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KERNEL_RUN_ID: ${{ inputs.kernel_run_id }}
+          KSHIM_WITH_BOOT: ${{ inputs.with_boot && '1' || '0' }}
+        run: bash scripts/prod/build_kshim.sh
+
+      - name: 校验产物
+        run: |
+          set -euo pipefail
+          IMG=out/kshim/ARMADA_BOOT.img
+          test -f "$IMG" || { echo '::error::没有 ARMADA_BOOT.img'; exit 1; }
+          . ./config/partitions.env
+          SZ=$(stat -c%s "$IMG")
+          [ "$SZ" = "$ARMADA_BOOT_BYTES" ] || { echo "::error::镜像 $SZ 字节 != 分区 $ARMADA_BOOT_BYTES"; exit 1; }
+          e2fsck -fn "$IMG" >/dev/null || { echo '::error::e2fsck 不通过'; exit 1; }
+          echo "armada_boot_bytes=$SZ" >> "$GITHUB_STEP_SUMMARY"
+          ls -l out/kshim
+
+      - name: 上传 artifact（ARMADA_BOOT）
+        uses: actions/upload-artifact@v4
+        with:
+          name: caihong-armada-boot
+          path: |
+            out/kshim/ARMADA_BOOT.img
+            out/kshim/BOOT-INFO.txt
+            out/kshim/SHA256SUMS
+            out/kshim/kernel-run.txt
+            out/kernel/Image
+            out/kernel/sm8650-oneplus-caihong.dtb
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: 上传 artifact（boot_kshim，可选）
+        if: inputs.with_boot
+        uses: actions/upload-artifact@v4
+        with:
+          name: caihong-boot-kshim
+          path: |
+            out/kshim/boot_kshim.img
+            out/kshim/stock-boot.img
+            out/kshim/kshim-source.txt
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: 附到 release
+        if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          gh release view "$REL" >/dev/null || { echo "::error::release $REL 不存在"; exit 1; }
+          gh release upload "$REL" out/kshim/ARMADA_BOOT.img out/kshim/BOOT-INFO.txt out/kshim/SHA256SUMS --clobber
+          if [ -f out/kshim/boot_kshim.img ]; then
+            gh release upload "$REL" out/kshim/boot_kshim.img --clobber
+          fi
