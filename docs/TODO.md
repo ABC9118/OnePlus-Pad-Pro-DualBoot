@@ -10,6 +10,12 @@
 | 原厂 boot.img 投放方式 | 放仓库 `stock/boot.zip`（用户上传），05 产线从仓库读 | 2026-12-07 |
 | P4 跨仓顺序 | 本仓（Android 侧 + shim）先推，`caihong-debs`（Linux 侧工具）同批推 | 2026-12-07 |
 
+## 状态速览（2026-12-08）
+
+- 05 产线：**已跑通**。`ARMADA_BOOT.img`（1,073,721,344 B）与 `boot_kshim.img`（201,326,592 B）
+  都在 run 47879588400 的 artifact 里，推送即自检由 `05-selfcheck.yml` 承担。
+- 未验证的是硬件层：菜单能不能亮、按键能不能读、Linux 能不能起（见 P3 文档适配清单）。
+
 ## 待办（未拍板）
 
 ### 1. `vbmeta_disabled_b.img` 改名（用户要求「晚点给」）
@@ -27,9 +33,10 @@
 改名方案（等确认后执行）：新增 `vbmeta_disabled_a.img`，脚本加 `--out`，
 旧文件保留一个版本周期并在 README 标注 deprecated。
 
-### 2. P5 设备验证五道门（等 P2/P3 落地后做）
+### 2. P5 设备验证（P3 产线已绿，run 47879588400；剩硬件四道门）
 
-1. `boot_a` 实际尺寸（决定 boot_kshim.img 能多大）
+1. ~~`boot_a` 实际尺寸~~ → 已确认 **192 MiB（201,326,592 B）**，
+   `stock/boot.zip` 里的整段 dd 就是它；`boot_kshim.img` 同长度
 2. `fastboot boot` 是否支持（决定能不能无损试启动）
 3. 开机画面读取方式（kShimC 四路 VIG 相关）
 4. 按键映射（音量键 + 电源键在 shim 里是否可读）

@@ -34,18 +34,51 @@ kshim/state.env                                  8 KiB，双槽 A/B + CRC-32
 4. `mkfs.ext4 -L ARMADA_BOOT -m 0 -b 4096 -O ^has_journal -d <tree>` 出
    `ARMADA_BOOT.img`，尺寸硬等于 `config/partitions.env` 里的 `ARMADA_BOOT_BYTES`；
 5. `e2fsck -fn` + `debugfs ls` 抽查，确认载荷真写进去了；
-6. 可选（`with_boot=true`）：拉 kShimC 源码 → 建工具链镜像 → 打 `boot_kshim.img`。
+6. 可选（`with_boot=true`）：拉 kShimC 源码 → 建工具链镜像 → 编运行体（`--mode ext4`）
+   → 打 `boot_kshim.img`；产物长度必须与 `stock/boot.img` 相等，否则判 AVB 重封没生效。
+
+> 改了 `scripts/prod/build_kshim.sh`、`config/*.env`、`config/cmdline.txt`、
+> `docker/kshim-toolchain.Dockerfile`、`stock/boot.zip` 任一路径，`.github/workflows/05-selfcheck.yml`
+> 会自动用 `workflow_call` 跑一次 `with_boot=true` 的完整链，不用手动点 Run workflow。
+> 注意该文件不能写 `concurrency`，与被调用的 05 同名 group 会被判死锁。
 
 ## 首次跑 05 的预期
 
 - `ARMADA_BOOT.img` 这条链**与设备无关**，第一次跑就应该绿；
-- `boot_kshim.img` 这条链**大概率会红**，属于预期，原因通常是：
-  - 上游参考实现是 OPD2413（Pad 2 Pro / SM8750），屏幕时序、PMIC 按键、
-    内存基址都不是 caihong 的；
-  - 上游工具链镜像是 `docker load` 的本地归档，CI 里按
-    `docker/kshim-toolchain.Dockerfile` 现建，`reference_runtime_sha256`
-    比对可能不等（预期，判据看 `result.json` 的槽大小与硬件字段）。
+- `boot_kshim.img` 这条链依赖 caihong 设备适配（见下表），能不能开机是硬件层面的事；
+  但**产线本身**（建工具链、编运行体、打包、AVB 重封）在 2026-12-08 已经跑通。
 - 红在哪就从哪改，不要为了让它变绿放宽断言。
+
+## 05 实测结果（2026-12-08，run 47879588400）
+
+| 项 | 实测值 |
+|---|---|
+| 内核输入 | run `47535079735`，`Image` 45,857,280 B，DTB 146,707 B |
+| `ARMADA_BOOT.img` | 1,073,721,344 B，与 `ARMADA_BOOT_BYTES` 逐字节相等 |
+| 载荷合计 | 46,003,987 B |
+| `boot_kshim.img` | 201,326,592 B（= 192 MiB = `boot_a` 整段） |
+| `boot_sha256` | `32479d87c968f6c4ffafc6f3ceb1f129774a53cb81f0fd3ce6890b49400dca69` |
+| 运行体 | 16 MiB 槽，`runtime_sha256 1d5142…`，与上游 `reference_runtime_sha256` **不等**（预期，见下） |
+| 布局 | `原厂 Android`(0, 36,479,040 B) + `Attached Shim`(38,469,632, 16,777,216 B) |
+| artifact | `caihong-armada-boot`、`caihong-boot-kshim` |
+
+三条踩过的坑，改产线前必须先知道：
+
+1. **`stock/boot.img` 必须是整分区 dd，不能截断。**
+   `repack_boot_v4.py` 靠输入末尾 64 字节的 `AVBf` footer 取 hash 描述符的
+   salt / properties / rollback_index，再 `avbtool add_hash_footer` 重建；
+   截断就直接 `no AVB footer (unspecified layout)` 失败。
+   又因为打包器强制 `final_len == 输入长度`，产物必然等于分区长度——
+   caihong 这里是 201,326,592 B，正好整段 `fastboot flash boot`。
+2. **工具链镜像必须有无版本号的交叉编译器。**
+   kshim 的 CMake 只找 `aarch64-linux-gnu-gcc` / `aarch64-linux-gnu-g++`，
+   只装 `gcc-13-aarch64-linux-gnu` 会在 `configure-kshim` 阶段红，
+   而 `build_boot_tools.py` 只抛一句 `RuntimeError`，必须自己把
+   `_build/ext4-tools/*.log`、`boot/repack.log` 吐出来才看得见原因。
+3. **`reference_runtime_sha256` 不等是预期。**
+   上游是 `docker load` 的本地冻结归档，CI 是「同版本重装」，
+   判据看 `result.json` 的 `runtime_slot_bytes == 16 MiB` 与 `passed`，
+   不要指望字节相同。
 
 ## caihong 设备适配清单（做 boot_kshim 之前必须先落地）
 
