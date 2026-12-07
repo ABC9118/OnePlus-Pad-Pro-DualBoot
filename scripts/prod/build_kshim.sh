@@ -60,7 +60,7 @@ if n > file_max:
 with open(img, 'rb') as f:
     h = f.read(64)
 if h[56:60] != b'ARM\x64':
-    sys.exit('Image 魔数不是 ARM\\x64，不是未压缩 ARM64 Image')
+    sys.exit('Image 魔数不对，不是未压缩 ARM64 Image')
 text_off, image_size = struct.unpack_from('<QQ', h, 8)
 if image_size == 0:
     sys.exit('Image 头 image_size = 0，kShimC 拒绝')
@@ -228,7 +228,22 @@ print('toolchain image_id ->', image)
 PY
 
   REPO_ROOT="$PWD"
-  ( cd "$WORK" && python3 tools/build_boot_tools.py --mode "$KSHIM_MODE" --out _build/ext4-tools )
+  # 先确认容器里真有交叉编译器（只是版本名不对，configure 就会红，看不出原因）
+  docker run --rm --network=none "$KSHIM_TOOLCHAIN_IMAGE" bash -lc \
+    'aarch64-linux-gnu-gcc -dumpversion; cmake --version | head -1; ninja --version' \
+    || echo "::warning::容器里交叉编译器或 ninja 不全"
+
+  if ! ( cd "$WORK" && python3 tools/build_boot_tools.py --mode "$KSHIM_MODE" --out _build/ext4-tools ); then
+    # 上游把每个阶段的输出写进各自的 log，失败时吐出来，否则只能看到一句 RuntimeError
+    shopt -s nullglob
+    for f in "$WORK"/_build/ext4-tools/*.log; do
+      echo "::group::$(basename "$f")"
+      tail -n 120 "$f"
+      echo "::endgroup::"
+    done
+    shopt -u nullglob
+    red "build_boot_tools 失败（上游日志已在上方）"
+  fi
   ( cd "$WORK" && python3 tools/build_external_boot.py \
       --boot-tools _build/ext4-tools \
       --stock-boot "$REPO_ROOT/$OUT/stock-boot.img" \
