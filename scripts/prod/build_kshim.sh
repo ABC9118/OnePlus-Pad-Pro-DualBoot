@@ -191,7 +191,9 @@ if [ "$KSHIM_WITH_BOOT" = "1" ]; then
   STOCK=$(find "$RUNNER_TEMP/stock" -maxdepth 2 -name 'boot*.img' | head -1)
   [ -n "$STOCK" ] || red "zip 里没有 boot*.img"
   cp "$STOCK" "$OUT/stock-boot.img"
-  # 后面传给打包器的是这个副本，别让截断改在原始下载文件上而传了没截的那份
+  # 这份必须保持「整分区 dd」的原始长度：repack_boot_v4 靠末尾 64 字节的 AVB footer
+  # 才能重建 boot 的 hash 描述符；截短了会走 "no AVB footer (unspecified layout)" 分支失败。
+  # 反过来说，产出长度必然等于分区长度，正好整段刷进 boot_a。
   STOCK="$OUT/stock-boot.img"
 
   python3 - "$STOCK" <<'PY'
@@ -206,31 +208,6 @@ if hv != 4:
 if ram != 0:
     sys.exit(f'ramdisk_count={ram}，kShimC 要求空 ramdisk')
 print('原厂 boot.img: v4、空 ramdisk，可用于打补丁')
-PY
-
-  # 原厂 boot.img 是整分区 dd 出来的（201,326,592 字节，尾部全是填充），
-  # 而打包器会沿用输入容器的长度：直接喂它，输出的 boot.img 就和分区一样大（192 MiB），
-  # boot_a 装不下。按 v4 头部算出真实长度，截断成「最小容器」再交给打包器。
-  python3 - "$STOCK" <<'PY'
-import os, sys
-p = sys.argv[1]
-with open(p, 'rb') as f:
-    h = f.read(4096)
-page = 4096
-ks = int.from_bytes(h[8:12], 'little')
-rs = int.from_bytes(h[12:16], 'little')
-hs = int.from_bytes(h[20:24], 'little')
-need = page + ((ks + page - 1) // page) * page + ((rs + page - 1) // page) * page
-real = os.path.getsize(p)
-print(f'stock boot.img: {real} 字节，按头部真实长度 {need} 字节'
-      f'（header_size={hs}, kernel={ks}, ramdisk={rs}）')
-if need > real:
-    sys.exit('头部声明的长度比文件还大，原厂镜像本身就不完整')
-if need < page + ks:
-    sys.exit(f'算出来的长度 {need} 比内核本身还小，头部解析错了')
-with open(p, 'r+b') as f:
-    f.truncate(need)
-print(f'已截断为 {os.path.getsize(p)} 字节')
 PY
 
   # 工具链镜像 id 要覆盖到 kShimC 源码树里的 inputs/toolchain.json，
@@ -271,17 +248,28 @@ PY
     shopt -u nullglob
     red "build_boot_tools 失败（上游日志已在上方）"
   fi
-  ( cd "$WORK" && python3 tools/build_external_boot.py \
+  if ! ( cd "$WORK" && python3 tools/build_external_boot.py \
       --boot-tools _build/ext4-tools \
       --stock-boot "$REPO_ROOT/$OUT/stock-boot.img" \
-      --out "$REPO_ROOT/$OUT/boot" )
+      --out "$REPO_ROOT/$OUT/boot" ); then
+    shopt -s nullglob
+    for f in "$REPO_ROOT/$OUT/boot"/*.log; do
+      echo "::group::$(basename "$f")"
+      tail -n 120 "$f"
+      echo "::endgroup::"
+    done
+    shopt -u nullglob
+    red "打包器失败（packer.log / repack.log 已在上方）"
+  fi
   test -f "$OUT/boot/boot.img" || red "打包器没输出 boot.img"
   cp "$OUT/boot/boot.img" "$OUT/boot_kshim.img"
   head -c 8 "$OUT/boot_kshim.img" | grep -q "ANDROID!" || red "产出的 boot_kshim.img 头不是 ANDROID!"
   SZ=$(stat -c%s "$OUT/boot_kshim.img")
   echo "boot_kshim.img = $SZ 字节" | tee "$OUT/boot-size.txt"
-  # boot_a 是 96 MiB 级分区，超过就刷不进去，提前红
-  [ "$SZ" -le 100663296 ] || red "boot_kshim.img 有 $SZ 字节，超过 boot_a 参考容量 96 MiB"
+  # 打包器强制 final_len == 输入容器长度，所以这里只验「一致」
+  STOCK_SZ=$(stat -c%s "$OUT/stock-boot.img")
+  [ "$SZ" = "$STOCK_SZ" ] || red "boot_kshim.img 是 $SZ 字节，输入容器是 $STOCK_SZ 字节，AVB 重封没生效"
+  echo "boot_kshim.img 等于 boot_a 分区长度 $STOCK_SZ 字节，可整段 fastboot flash boot"
 else
   echo "跳过 boot.img 构建（KSHIM_WITH_BOOT=0）"
 fi
