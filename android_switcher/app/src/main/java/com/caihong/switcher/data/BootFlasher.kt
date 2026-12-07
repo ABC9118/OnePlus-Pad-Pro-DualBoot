@@ -7,13 +7,13 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * boot_a 里当前装的是谁。判定方式是内容比对，不看任何 flag：
- * 前 8 KB 与 /sdcard/caihong/boot_linux.img 相同 -> Linux；
- * 与 boot_android.img（备份）相同 -> Android；都对不上 -> 未识别。
+ * 切换实现（v2：kShimC 外置启动）。
  *
- * 上一版用「头 8 KB 里有没有 androidboot 字符串」，这个判据是错的：androidboot.*
- * 是 bootloader 传给内核的 cmdline，不写在 boot 镜像里，所以 Android 的 boot_a
- * 会被判成未识别（进而中止刷写），或者反过来误判成 Linux。
+ * 与 v1 的根本区别：**不再写 boot_a、不再清零 dtbo_a**。
+ * 现在的做法是把 kShimC 的 `/boot/kshim/state.env` 里的 `default_target` 改成
+ * 目标系统然后重启，由开机菜单把控制权交给谁。原因见 docs/WHY-NO-SLOT.md。
+ *
+ * boot_a / dtbo_a 的备份仍然保留，但只作为救援副本，不参与切换流程。
  */
 enum class BootRole(val label: String) {
     ANDROID("Android"),
@@ -21,7 +21,7 @@ enum class BootRole(val label: String) {
     UNKNOWN("未识别"),
 }
 
-/** 用户已选中的 Linux boot 镜像：原始文件名 + 大小。 */
+/** 用户已选中的 Linux boot 镜像：v2 下只用于展示，不参与切换。 */
 data class SelectedImage(val name: String, val bytes: Long)
 
 data class FlashState(
@@ -32,10 +32,12 @@ data class FlashState(
     val bootPartitionBytes: Long? = null,
     val hasAndroidBackup: Boolean = false,
     val lastError: String? = null,
+    /** ARMADA_BOOT 存在且 state.env 可读，才允许切换。 */
+    val kShimReady: Boolean = false,
 ) {
-    /** 没选镜像时「重启到 Linux」按钮必须是灰的。 */
+    /** 没做 P2 分区（找不到 ARMADA_BOOT）时按钮必须是灰的。 */
     val canFlash: Boolean
-        get() = rootReady && (image?.bytes ?: 0L) > 0L
+        get() = rootReady && kShimReady
 }
 
 sealed interface FlashOutcome {
@@ -53,12 +55,14 @@ class BootFlasher(context: Context) {
         const val ANDROID_BOOT_BACKUP = "$IMAGE_DIR/boot_android.img"
         const val ANDROID_DTBO_BACKUP = "$IMAGE_DIR/dtbo_android.img"
 
+        private const val PART = "/dev/block/by-name/ARMADA_BOOT"
+        private const val PART_ALT = "/dev/block/bootdevice/by-name/ARMADA_BOOT"
         private const val BOOT_A = "/dev/block/by-name/boot_a"
         private const val BOOT_A_ALT = "/dev/block/bootdevice/by-name/boot_a"
         private const val DTBO_A = "/dev/block/by-name/dtbo_a"
         private const val DTBO_A_ALT = "/dev/block/bootdevice/by-name/dtbo_a"
 
-        private const val PROBE_BYTES = 8192
+        private const val MOUNT_DIR = "/data/local/tmp/caihong_boot"
     }
 
     suspend fun inspect(): FlashState {
@@ -71,7 +75,8 @@ class BootFlasher(context: Context) {
             )
         }
 
-        val res = RootShell.runRoot(inspectScript())
+        val probe = File(appContext.cacheDir, "state_probe.env")
+        val res = RootShell.runRootLong(inspectScript(probe.absolutePath))
         val map = res.stdout.lineSequence()
             .mapNotNull { line ->
                 val idx = line.indexOf('=')
@@ -79,27 +84,56 @@ class BootFlasher(context: Context) {
             }
             .toMap()
 
-        val role = when (map["role"]) {
-            "Android" -> BootRole.ANDROID
-            "Linux" -> BootRole.LINUX
-            else -> BootRole.UNKNOWN
+        val partBytes = map["part"]?.toLongOrNull()?.takeIf { it > 0L }
+        val stateBytes = map["state"]?.toLongOrNull() ?: 0L
+        val kShimReady = partBytes != null && stateBytes == KshimState.FILE_BYTES.toLong()
+
+        val role = if (kShimReady) {
+            when (parseDefaultTarget(probe)) {
+                KshimState.TARGET_LINUX -> BootRole.LINUX
+                KshimState.TARGET_ANDROID -> BootRole.ANDROID
+                else -> BootRole.UNKNOWN
+            }
+        } else {
+            BootRole.UNKNOWN
         }
+        probe.delete()
+
         val imgBytes = map["imgsize"]?.toLongOrNull()?.takeIf { it > 0L }
         val imgName = map["imgname"]?.takeIf { it.isNotBlank() } ?: "boot_linux.img"
 
         return FlashState(
             rootReady = true,
-            rootDetail = "Root 已就绪",
+            rootDetail = when {
+                partBytes == null -> "未发现 ARMADA_BOOT 分区（P2 分区还没做）"
+                !kShimReady -> "ARMADA_BOOT 存在，但 kshim/state.env 还没建（先刷 05 产线的镜像）"
+                else -> "kShimC 就绪（ARMADA_BOOT ${Formatters.formatBytes(partBytes)}）"
+            },
             role = role,
             image = imgBytes?.let { SelectedImage(imgName, it) },
-            bootPartitionBytes = map["part"]?.toLongOrNull()?.takeIf { it > 0L },
+            bootPartitionBytes = partBytes,
             hasAndroidBackup = (map["bak"]?.toLongOrNull() ?: 0L) > 0L,
+            kShimReady = kShimReady,
         )
     }
 
+    private fun parseDefaultTarget(file: File): Int {
+        if (!file.exists() || file.length() != KshimState.FILE_BYTES.toLong()) return KshimState.TARGET_MANIFEST
+        val bytes = file.readBytes()
+        val (_, slot) = KshimState.parseSeq(bytes)
+        val from = if (slot == 1) KshimState.SLOT_BYTES else 0
+        val text = String(bytes, from, KshimState.SLOT_BYTES, Charsets.US_ASCII)
+        return when (Regex("(?m)^default_target=(\\w+)$").find(text)?.groupValues?.get(1)) {
+            "linux" -> KshimState.TARGET_LINUX
+            "android" -> KshimState.TARGET_ANDROID
+            "last" -> KshimState.TARGET_LAST
+            else -> KshimState.TARGET_MANIFEST
+        }
+    }
+
     /**
-     * 只做「把镜像放进 /sdcard/caihong」，不碰任何分区。
-     * 选完镜像不等于切换系统，必须再点「重启到 Linux」并确认才会真正刷入。
+     * v2 里“选择镜像”只是把文件放进 /sdcard/caihong 备着，不参与切换。
+     * 真正的切换由 [switchTo] 完成。
      */
     suspend fun importImage(uri: Uri, displayName: String?): Result<SelectedImage> =
         withContext(Dispatchers.IO) {
@@ -140,65 +174,57 @@ class BootFlasher(context: Context) {
             }
         }
 
-    /** 备份 -> 刷 boot_a -> 擦 dtbo_a -> 回读校验。不重启。 */
-    suspend fun flash(): FlashOutcome {
+    /** 兼容旧调用点：等价于「默认项设为 Linux」。 */
+    suspend fun flash(): FlashOutcome = switchTo(KshimState.TARGET_LINUX)
+
+    /** 把 state.env 的 default_target 改成 [target]，不碰 boot_a / dtbo_a。 */
+    suspend fun switchTo(target: Int): FlashOutcome {
         val idRes = RootShell.runRoot("id -u")
         if (!idRes.isSuccess || idRes.stdout.trim() != "0") {
-            return FlashOutcome.Failed("需要 Root 权限才能刷入 boot_a", needsRoot = true)
+            return FlashOutcome.Failed("需要 Root 权限才能写 ARMADA_BOOT", needsRoot = true)
         }
 
-        val imgSize = RootShell.runRoot("stat -c %s $LINUX_IMAGE").stdout.trim().toLongOrNull() ?: 0L
-        if (imgSize <= 0L) {
-            return FlashOutcome.Failed("还没有选择 Linux boot 镜像，请先点「选择 Linux boot 镜像」")
+        val probe = File(appContext.cacheDir, "state_probe.env")
+        RootShell.runRootLong(inspectScript(probe.absolutePath))
+        val existing = if (probe.exists() && probe.length() == KshimState.FILE_BYTES.toLong()) {
+            probe.readBytes()
+        } else {
+            null
         }
 
-        val partSize = readPartitionBytes(BOOT_A, BOOT_A_ALT)
-        if (partSize <= 0L) {
-            return FlashOutcome.Failed("读不到 boot_a 分区大小，无法确认镜像放得下")
-        }
-        if (imgSize > partSize) {
-            return FlashOutcome.Failed(
-                "Linux 镜像 ${Formatters.formatBytes(imgSize)} 大于 boot_a 分区 " +
-                    "${Formatters.formatBytes(partSize)}，刷不进去",
-            )
-        }
-
-        if (detectRole() == BootRole.LINUX) {
-            return FlashOutcome.Ok("boot_a 里已经是 Linux 内核，直接重启即可")
-        }
-
-        val backupRes = RootShell.runRootLong(backupScript())
-        val bootBak = RootShell.runRoot("stat -c %s $ANDROID_BOOT_BACKUP").stdout.trim().toLongOrNull() ?: 0L
-        val dtboBak = RootShell.runRoot("stat -c %s $ANDROID_DTBO_BACKUP").stdout.trim().toLongOrNull() ?: 0L
-        if (!backupRes.isSuccess || bootBak <= 0L || dtboBak <= 0L) {
-            return FlashOutcome.Failed(
-                "备份 boot_a / dtbo_a 失败，未做任何修改。\n" + backupRes.combinedOutput,
-            )
-        }
-
-        val writeRes = RootShell.runRootLong(writeScript(imgSize))
-        if (!writeRes.isSuccess) {
-            return FlashOutcome.Failed(
-                "写 boot_a 失败，boot_a 可能已被部分覆盖。\n" +
-                    "请进 fastboot 用 $ANDROID_BOOT_BACKUP 恢复 boot_a。\n" + writeRes.combinedOutput,
-            )
-        }
-        if (detectRole() != BootRole.LINUX) {
-            return FlashOutcome.Failed(
-                "boot_a 写入后回读与镜像不一致。\n" +
-                    "请进 fastboot 用 $ANDROID_BOOT_BACKUP 恢复 boot_a。",
-            )
-        }
-
-        val dtboRes = RootShell.runRootLong(wipeDtboScript())
-        RootShell.runRoot("sync")
-
-        val note = if (dtboRes.isSuccess) "" else "\n（dtbo_a 擦除未确认成功：${dtboRes.combinedOutput}）"
-        return FlashOutcome.Ok(
-            "boot_a 已写入 Linux 内核（${Formatters.formatBytes(imgSize)}），dtbo_a 已清零。" +
-                "\nAndroid 备份：$ANDROID_BOOT_BACKUP（${Formatters.formatBytes(bootBak)}）、" +
-                "$ANDROID_DTBO_BACKUP（${Formatters.formatBytes(dtboBak)}），记得拷到 Linux 的 /bootstore/。" + note,
+        val values = KshimState.Values(
+            language = if (existing != null) languageOf(existing) else "zh",
+            defaultTarget = target,
+            lastTarget = KshimState.LAST_NONE,
+            lastLinuxSystem = "caihong",
+            lastLinuxVersion = "kernel-v1",
         )
+        val payload = File(appContext.cacheDir, "state_new.env")
+        payload.writeBytes(KshimState.buildFile(existing, values))
+        if (payload.length() != KshimState.FILE_BYTES.toLong()) {
+            return FlashOutcome.Failed("生成的 state.env 不是 8192 字节，已中止")
+        }
+
+        val res = RootShell.runRootLong(writeScript(payload.absolutePath))
+        val ok = res.isSuccess && res.stdout.contains("kshim_state_written")
+        payload.delete()
+        probe.delete()
+        if (!ok) {
+            return FlashOutcome.Failed(
+                "写入 ARMADA_BOOT 失败，未切换系统。\n" + res.combinedOutput.trim(),
+            )
+        }
+
+        val name = if (target == KshimState.TARGET_ANDROID) "Android" else "Linux"
+        return FlashOutcome.Ok(
+            "默认启动项已设为 $name（写 kshim/state.env，未改 boot_a、未动 dtbo_a）。" +
+                "\n重启后由开机菜单按默认项启动；菜单里仍可手动改选。",
+        )
+    }
+
+    private fun languageOf(bytes: ByteArray): String {
+        val text = String(bytes, Charsets.US_ASCII)
+        return if (text.contains("language=zh")) "zh" else "en"
     }
 
     suspend fun rebootNow(): ShellResult {
@@ -206,92 +232,47 @@ class BootFlasher(context: Context) {
         return RootShell.runRootLong("svc power reboot || setprop sys.powerctl reboot || reboot")
     }
 
-    private suspend fun detectRole(): BootRole {
-        val res = RootShell.runRoot(probeScript())
-        return when (res.stdout.trim()) {
-            "Android" -> BootRole.ANDROID
-            "Linux" -> BootRole.LINUX
-            else -> BootRole.UNKNOWN
-        }
-    }
-
-    private suspend fun readPartitionBytes(primary: String, alt: String): Long {
-        val res = RootShell.runRoot(
-            "blockdev --getsize64 $primary 2>/dev/null || blockdev --getsize64 $alt 2>/dev/null",
-        )
-        return res.stdout.trim().lineSequence().firstOrNull()?.toLongOrNull() ?: 0L
-    }
-
-    private fun inspectScript(): String = buildString {
-        append("B=").append(BOOT_A).append("; [ -e \"\$B\" ] || B=").append(BOOT_A_ALT).append("; ")
-        append("echo part=\$(blockdev --getsize64 \"\$B\" 2>/dev/null); ")
-        append("dd if=\"\$B\" bs=").append(PROBE_BYTES).append(" count=1 of=/data/local/tmp/.ch_a 2>/dev/null; ")
-        append("if [ -s ").append(LINUX_IMAGE).append(" ]; then ")
-        append("dd if=").append(LINUX_IMAGE).append(" bs=").append(PROBE_BYTES)
-        append(" count=1 of=/data/local/tmp/.ch_l 2>/dev/null; ")
-        append("cmp -s /data/local/tmp/.ch_a /data/local/tmp/.ch_l && echo role=Linux; ")
-        append("fi; ")
-        append("if [ -s ").append(ANDROID_BOOT_BACKUP).append(" ]; then ")
-        append("dd if=").append(ANDROID_BOOT_BACKUP).append(" bs=").append(PROBE_BYTES)
-        append(" count=1 of=/data/local/tmp/.ch_b 2>/dev/null; ")
-        append("cmp -s /data/local/tmp/.ch_a /data/local/tmp/.ch_b && echo role=Android; ")
-        append("fi; ")
-        append("grep -qa androidboot /data/local/tmp/.ch_a && echo role=Android; ")
+    private fun inspectScript(probePath: String): String = buildString {
+        append("P=").append(PART).append("; [ -e \"$P\" ] || P=").append(PART_ALT).append("; ")
+        append("M=").append(MOUNT_DIR).append("; ")
+        append("echo part=\$(blockdev --getsize64 \"\$P\" 2>/dev/null); ")
+        append("rm -f ").append(probePath).append("; ")
+        append("mkdir -p \"\$M\"; ")
+        append("grep -q \" \$M \" /proc/mounts || mount -t ext4 -o ro \"\$P\" \"\$M\" 2>/dev/null; ")
+        append("if [ -f \"\$M/kshim/state.env\" ]; then ")
+        append("cp \"\$M/kshim/state.env\" ").append(probePath).append(" 2>/dev/null; ")
+        append("echo state=\$(stat -c %s \"\$M/kshim/state.env\" 2>/dev/null); fi; ")
+        append("grep -q \" \$M \" /proc/mounts && umount \"\$M\" 2>/dev/null; ")
         append("echo imgsize=\$(stat -c %s ").append(LINUX_IMAGE).append(" 2>/dev/null); ")
         append("echo imgname=\$(cat ").append(LINUX_NAME).append(" 2>/dev/null); ")
-        append("echo bak=\$(stat -c %s ").append(ANDROID_BOOT_BACKUP).append(" 2>/dev/null); ")
-        append("echo dtbobak=\$(stat -c %s ").append(ANDROID_DTBO_BACKUP).append(" 2>/dev/null); ")
-        append("rm -f /data/local/tmp/.ch_a /data/local/tmp/.ch_l /data/local/tmp/.ch_b")
+        append("echo bak=\$(stat -c %s ").append(ANDROID_BOOT_BACKUP).append(" 2>/dev/null)")
     }
 
-    private fun probeScript(): String = buildString {
-        append("B=").append(BOOT_A).append("; [ -e \"\$B\" ] || B=").append(BOOT_A_ALT).append("; ")
-        append("dd if=\"\$B\" bs=").append(PROBE_BYTES).append(" count=1 of=/data/local/tmp/.ch_p 2>/dev/null; ")
-        append("R=Unknown; ")
-        append("if [ -s ").append(LINUX_IMAGE).append(" ]; then ")
-        append("dd if=").append(LINUX_IMAGE).append(" bs=").append(PROBE_BYTES)
-        append(" count=1 of=/data/local/tmp/.ch_pl 2>/dev/null; ")
-        append("cmp -s /data/local/tmp/.ch_p /data/local/tmp/.ch_pl && R=Linux; ")
-        append("fi; ")
-        append("if [ \"\$R\" = Unknown ] && [ -s ").append(ANDROID_BOOT_BACKUP).append(" ]; then ")
-        append("dd if=").append(ANDROID_BOOT_BACKUP).append(" bs=").append(PROBE_BYTES)
-        append(" count=1 of=/data/local/tmp/.ch_pb 2>/dev/null; ")
-        append("cmp -s /data/local/tmp/.ch_p /data/local/tmp/.ch_pb && R=Android; ")
-        append("fi; ")
-        append("if [ \"\$R\" = Unknown ] && grep -qa androidboot /data/local/tmp/.ch_p; then R=Android; fi; ")
-        append("echo \$R; ")
-        append("rm -f /data/local/tmp/.ch_p /data/local/tmp/.ch_pl /data/local/tmp/.ch_pb")
-    }
-
-    private fun backupScript(): String = buildString {
+    /** 第一次切换前留一份 boot_a / dtbo_a 救援副本，只补缺不覆盖。 */
+    private fun rescueBackupScript(): String = buildString {
         append("mkdir -p ").append(IMAGE_DIR).append("; ")
         append("B=").append(BOOT_A).append("; [ -e \"\$B\" ] || B=").append(BOOT_A_ALT).append("; ")
         append("D=").append(DTBO_A).append("; [ -e \"\$D\" ] || D=").append(DTBO_A_ALT).append("; ")
         append("[ -s ").append(ANDROID_BOOT_BACKUP).append(" ] || ")
-        append("dd if=\"\$B\" of=").append(ANDROID_BOOT_BACKUP).append(" bs=1M conv=fsync; ")
+        append("dd if=\"\$B\" of=").append(ANDROID_BOOT_BACKUP).append(" bs=1M conv=fsync 2>/dev/null; ")
         append("[ -s ").append(ANDROID_DTBO_BACKUP).append(" ] || ")
-        append("dd if=\"\$D\" of=").append(ANDROID_DTBO_BACKUP).append(" bs=1M conv=fsync")
+        append("dd if=\"\$D\" of=").append(ANDROID_DTBO_BACKUP).append(" bs=1M conv=fsync 2>/dev/null; ")
+        append("true")
     }
 
-    private fun writeScript(imgSize: Long): String = buildString {
-        append("B=").append(BOOT_A).append("; [ -e \"\$B\" ] || B=").append(BOOT_A_ALT).append("; ")
-        append("dd if=").append(LINUX_IMAGE).append(" of=\"\$B\" bs=1M conv=fsync || exit 1; ")
+    private fun writeScript(payloadPath: String): String = buildString {
+        append(rescueBackupScript()).append("; ")
+        append("P=").append(PART).append("; [ -e \"$P\" ] || P=").append(PART_ALT).append("; ")
+        append("M=").append(MOUNT_DIR).append("; ")
+        append("mkdir -p \"\$M\"; ")
+        append("grep -q \" \$M \" /proc/mounts && umount \"\$M\" 2>/dev/null; ")
+        append("mount -t ext4 -o rw \"\$P\" \"\$M\" || exit 21; ")
+        append("mkdir -p \"\$M/kshim\" || exit 22; ")
+        append("cp ").append(RootShell.quoteArg(payloadPath)).append(" \"\$M/kshim/state.env\" || exit 23; ")
         append("sync; ")
-        append("cmp -n ").append(imgSize).append(" \"\$B\" ").append(LINUX_IMAGE)
-    }
-
-    private fun wipeDtboScript(): String = buildString {
-        append("D=").append(DTBO_A).append("; [ -e \"\$D\" ] || D=").append(DTBO_A_ALT).append("; ")
-        append("S=\$(blockdev --getsize64 \"\$D\" 2>/dev/null); ")
-        append("[ -n \"\$S\" ] || exit 1; ")
-        append("dd if=/dev/zero of=\"\$D\" bs=1M count=\$((S / 1048576)) conv=fsync; ")
-        append("R=\$((S % 1048576)); ")
-        append("if [ \"\$R\" -gt 0 ]; then ")
-        append("dd if=/dev/zero of=\"\$D\" bs=1 count=\$R seek=\$((S / 1048576)) conv=notrunc,fsync; ")
-        append("fi; ")
-        append("Z=\$(dd if=\"\$D\" bs=4096 count=1 2>/dev/null | tr -d '\\000' | wc -c); ")
-        append("[ \"\$Z\" = 0 ] || exit 1; ")
-        append("echo dtbo_zeroed")
+        append("cmp -s ").append(RootShell.quoteArg(payloadPath)).append(" \"\$M/kshim/state.env\" || { umount \"\$M\"; exit 24; }; ")
+        append("umount \"\$M\" || exit 25; ")
+        append("echo kshim_state_written")
     }
 }
 //（注：内容由AI生成）

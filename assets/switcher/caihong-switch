@@ -1,12 +1,20 @@
 #!/bin/sh
-# caihong-switch —— Linux → Android 切换入口（boot 槽互换，只动 A 槽）
+# caihong-switch —— Linux 侧切换入口。
 #
-# 实现搬到 /usr/bin/caihong-boot（caihong-boot 包）：
-#   切回 Android = 把 /bootstore/boot_android.img 写回 boot_a、
-#                  /bootstore/dtbo_android.img 写回 dtbo_a，然后重启。
-# 不再写 GPT attribute，也不再调 qbootctl -s（SM8650 上那条路会走
+# 两代机制，按设备现状自动选：
+#
+#   v2（有 ARMADA_BOOT 分区）：切换 = 改该分区里 kshim/state.env 的 default_target，
+#       开机由 kShimC 菜单把控制权交给 Android 或 Linux。
+#       boot_a / dtbo_a 一个字节都不动 —— 因为 boot_a 里现在是「Android 内核 + 菜单运行体」，
+#       再往里 dd 内核会把菜单本身写没。
+#       实现在 /usr/lib/caihong/kshim_state.py（由 caihong-boot 包提供）。
+#
+#   v1（没有 ARMADA_BOOT）：回落到 /usr/bin/caihong-boot，
+#       往 boot_a 写内核、必要时写回 dtbo_a。老镜像仍然可用。
+#
+# 两代都不写 GPT attribute、都不调 qbootctl -s（SM8650 上那条路会走
 # gpt_utils_set_xbl_boot_partition() -> set_boot_lun()，把 UFS boot LUN 指错，
-# 设备直接落 fastboot，只能 9008 救）。
+# 设备直接落 fastboot，只能 9008 救）。原因见 docs/WHY-NO-SLOT.md。
 #
 # 用法（与老脚本兼容）：
 #   caihong-switch status
@@ -15,31 +23,52 @@
 set -eu
 
 BOOTCTL="${BOOTCTL:-/usr/bin/caihong-boot}"
-[ -x "$BOOTCTL" ] || {
-    echo "caihong-switch: 缺少 $BOOTCTL（由 caihong-boot 包提供）" >&2
-    exit 1
+KSHIM_PY="${KSHIM_PY:-/usr/lib/caihong/kshim_state.py}"
+KSHIM_DEV="${KSHIM_DEV:-/dev/disk/by-partlabel/ARMADA_BOOT}"
+
+use_kshim() {
+    [ -e "$KSHIM_DEV" ] && [ -f "$KSHIM_PY" ]
+}
+
+need_bootctl() {
+    [ -x "$BOOTCTL" ] || {
+        echo "caihong-switch: 缺少 $BOOTCTL（由 caihong-boot 包提供）" >&2
+        exit 1
+    }
 }
 
 case "${1:-status}" in
     status)
+        if use_kshim; then
+            exec python3 "$KSHIM_PY" status
+        fi
+        need_bootctl
         exec "$BOOTCTL" status
         ;;
     to-android)
         shift
-        if [ $# -gt 0 ]; then exec "$BOOTCTL" to-android "$@"; else exec "$BOOTCTL" to-android; fi
+        if use_kshim; then
+            exec python3 "$KSHIM_PY" set android "$@"
+        fi
+        need_bootctl
+        exec "$BOOTCTL" to-android "$@"
         ;;
     to-linux)
         shift
-        if [ $# -gt 0 ]; then exec "$BOOTCTL" to-linux "$@"; else exec "$BOOTCTL" to-linux; fi
+        if use_kshim; then
+            exec python3 "$KSHIM_PY" set linux "$@"
+        fi
+        need_bootctl
+        exec "$BOOTCTL" to-linux "$@"
         ;;
     mark-ok)
-        echo "已不需要 mark-ok：boot 槽互换不写 slot 标记"
+        echo "已不需要 mark-ok：v2 只写默认启动项，v1 是 boot 槽互换，都不写 slot 标记"
         ;;
     -h|--help|help)
-        sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
         ;;
     *)
         echo "caihong-switch: 不认识的子命令：$1（status / to-android / to-linux）" >&2
-        exit 1
+        exit 2
         ;;
 esac
