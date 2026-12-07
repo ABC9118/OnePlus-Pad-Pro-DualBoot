@@ -191,6 +191,8 @@ if [ "$KSHIM_WITH_BOOT" = "1" ]; then
   STOCK=$(find "$RUNNER_TEMP/stock" -maxdepth 2 -name 'boot*.img' | head -1)
   [ -n "$STOCK" ] || red "zip 里没有 boot*.img"
   cp "$STOCK" "$OUT/stock-boot.img"
+  # 后面传给打包器的是这个副本，别让截断改在原始下载文件上而传了没截的那份
+  STOCK="$OUT/stock-boot.img"
 
   python3 - "$STOCK" <<'PY'
 import sys
