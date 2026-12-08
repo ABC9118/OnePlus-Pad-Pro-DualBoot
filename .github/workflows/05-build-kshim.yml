@@ -1,4 +1,5 @@
 name: 05-build-kshim
+run-name: 05-build-kshim #${{ github.run_number }}
 
 # 五条产线之五：kShimC 外置启动。
 #
@@ -9,6 +10,9 @@ name: 05-build-kshim
 # 分级产物：
 #   ARMADA_BOOT.img   默认产出，P2 分完区就能刷，不依赖 boot.img 改造。
 #   boot_kshim.img    传 with_boot=true 才产出，依赖 caihong 设备适配（见 docs/P3-KSHIM.md）。
+#
+# 每次构建都有唯一版本号（日期-run号-短提交），写进 BOOT-INFO、artifact 名、镜像文件名，
+# 并通过 BUILD_VERSION 传进 kShimC 菜单页脚。不要用固定 1.0.0 这类号。
 #
 # 逻辑在 scripts/prod/build_kshim.sh，本文件只做编排。
 
@@ -63,6 +67,13 @@ jobs:
           ref: feat/deb-packaging
           fetch-depth: 0
 
+      - name: 计算构建版本
+        id: ver
+        run: |
+          VER="$(date -u +%Y.%m.%d)-r${GITHUB_RUN_NUMBER}-$(git rev-parse --short=7 HEAD)"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          echo "本次构建版本：$VER"
+
       - name: 前置断言
         run: |
           set -e
@@ -82,6 +93,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           KERNEL_RUN_ID: ${{ inputs.kernel_run_id }}
           KSHIM_WITH_BOOT: ${{ inputs.with_boot && '1' || '0' }}
+          BUILD_VERSION: ${{ steps.ver.outputs.ver }}
         run: bash scripts/prod/build_kshim.sh
 
       - name: 校验产物
@@ -96,12 +108,27 @@ jobs:
           echo "armada_boot_bytes=$SZ" >> "$GITHUB_STEP_SUMMARY"
           ls -l out/kshim
 
+      - name: 写入版本号并生成带版本名镜像
+        run: |
+          set -euo pipefail
+          V='${{ steps.ver.outputs.ver }}'
+          echo "build_version: $V" >> out/kshim/BOOT-INFO.txt
+          echo "image_armada_boot: ARMADA_BOOT-$V.img" >> out/kshim/BOOT-INFO.txt
+          cp out/kshim/ARMADA_BOOT.img "out/kshim/ARMADA_BOOT-$V.img"
+          if [ -f out/kshim/boot_kshim.img ]; then
+            echo "image_boot_kshim: boot_kshim-$V.img" >> out/kshim/BOOT-INFO.txt
+            cp out/kshim/boot_kshim.img "out/kshim/boot_kshim-$V.img"
+          fi
+          cat out/kshim/BOOT-INFO.txt
+          ls -l out/kshim
+
       - name: 上传 artifact（ARMADA_BOOT）
         uses: actions/upload-artifact@v4
         with:
-          name: caihong-armada-boot
+          name: caihong-armada-boot-${{ steps.ver.outputs.ver }}
           path: |
             out/kshim/ARMADA_BOOT.img
+            out/kshim/ARMADA_BOOT-*.img
             out/kshim/BOOT-INFO.txt
             out/kshim/SHA256SUMS
             out/kshim/kernel-run.txt
@@ -114,11 +141,13 @@ jobs:
         if: inputs.with_boot
         uses: actions/upload-artifact@v4
         with:
-          name: caihong-boot-kshim
+          name: caihong-boot-kshim-${{ steps.ver.outputs.ver }}
           path: |
             out/kshim/boot_kshim.img
+            out/kshim/boot_kshim-*.img
             out/kshim/stock-boot.img
             out/kshim/kshim-source.txt
+            out/kshim/BOOT-INFO.txt
           retention-days: 30
           if-no-files-found: error
 
@@ -130,7 +159,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release view "$REL" >/dev/null || { echo "::error::release $REL 不存在"; exit 1; }
-          gh release upload "$REL" out/kshim/ARMADA_BOOT.img out/kshim/BOOT-INFO.txt out/kshim/SHA256SUMS --clobber
+          gh release upload "$REL" out/kshim/ARMADA_BOOT.img out/kshim/ARMADA_BOOT-*.img out/kshim/BOOT-INFO.txt out/kshim/SHA256SUMS --clobber
           if [ -f out/kshim/boot_kshim.img ]; then
-            gh release upload "$REL" out/kshim/boot_kshim.img --clobber
+            gh release upload "$REL" out/kshim/boot_kshim.img out/kshim/boot_kshim-*.img --clobber
           fi
