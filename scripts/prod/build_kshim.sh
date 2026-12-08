@@ -186,10 +186,11 @@ if [ "$KSHIM_WITH_BOOT" = "1" ]; then
   git clone --quiet --depth 1 --branch "$KSHIM_REF" "$KSHIM_REPO" "$WORK"
   echo "$KSHIM_REPO @ $KSHIM_REF -> $(git -C "$WORK" rev-parse --short HEAD)" | tee "$OUT/kshim-source.txt"
 
-  # ---- caihong 适配补丁（不 fork 上游，6 处，全部带命中断言）---------------
+  # ---- caihong 适配补丁（不 fork 上游，8 组，全部带命中断言）---------------
   # 1) 关掉 boot 头诊断槽，保住 ABL 拼出的原厂 cmdline（否则截断 touch_panel0= →
-  #    无触摸）；2) 页脚不再写死 Pad 2 Pro；3) 新增 caihong board 枚举；
-  # 4) pineapple + ",caihong" 指纹识别；5) 型号/代码显示；6) TLMM 按键支持 SM8650。
+  #    无触摸）；2) 菜单默认简体中文；3) 页脚 OnePlus Pad Pro · OPD2404；
+  # 4) 新增 caihong board 枚举；5) 新增 SM8650 枚举；6) pineapple + ",caihong" 指纹
+  #    与 SoC 判定；7) 型号/代码显示；8) TLMM 按键支持 SM8650。
   say "打 caihong 适配补丁"
   python3 "$REPO_ROOT/scripts/prod/kshim_caihong_patches.py" "$WORK" | tee "$OUT/caihong-patches.txt"
   grep -q "全部补丁已落上" "$OUT/caihong-patches.txt" \
@@ -259,6 +260,17 @@ PY
     shopt -u nullglob
     red "build_boot_tools 失败（上游日志已在上方）"
   fi
+
+  # 中文默认必须真的落进 kShimC 编译用的 .config：build_boot_tools.py 把
+  # boot/kshim-ext4.config 原样 copy 成 _build/ext4-tools/kshim/.config。
+  # 只改源码里的 config 而构建走另份文件，是这类项目最常见的哑火方式。
+  CfgFile="$WORK/_build/ext4-tools/kshim/.config"
+  grep -qx 'CONFIG_KSHIM_MENU_CHINESE=y' "$CfgFile" \
+    || red "kShimC 的 .config 里没有 CONFIG_KSHIM_MENU_CHINESE=y，中文默认没生效"
+  grep -qx 'CONFIG_KSHIM_MENU_LANGUAGE_SWITCH=y' "$CfgFile" \
+    || red "语言切换被关掉了，菜单里就没有语言页"
+  echo ".config 已确认：CHINESE=y、LANGUAGE_SWITCH=y"
+
   if ! ( cd "$WORK" && python3 tools/build_external_boot.py \
       --boot-tools _build/ext4-tools \
       --stock-boot "$REPO_ROOT/$OUT/stock-boot.img" \
@@ -307,7 +319,8 @@ say "收尾"
   echo "boot_id: $KSHIM_BOOT_ID"
   echo "armada_boot_bytes: $(stat -c%s "$IMG")"
   echo "diag_slots: disabled（保留原厂 cmdline）"
-  echo "caihong_patches: 6（cmdline / 页脚 / 枚举 / 指纹 / 型号 / TLMM 按键）"
+  echo "menu_language: zh-CN 默认（菜单内可切 English）"
+  echo "caihong_patches: 8 组（cmdline / 中文默认 / 页脚 / board / SoC / 指纹 / 型号 / TLMM 按键）"
   echo "built_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
   echo "刷入（P2 完成分区后）："
