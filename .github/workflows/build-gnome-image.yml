@@ -465,6 +465,25 @@ jobs:
             printf '%s\n' "$BADLIST" | while IFS= read -r f; do sudo rm -f "$f"; sudo install -m 644 /dev/null "$f"; done
           fi
 
+          # 标准层（stack_standard=true）会带进发行版 libcamera 栈：libcamera0.7 / libcamera-ipa /
+          # libcamera-v4l2 / libspa-0.2-libcamera / gstreamer1.0-libcamera / gnome-snapshot。
+          # caihong-libcamera 装的是同一批路径（libcamera.so.0.7、libgstreamer-1.0/libgstlibcamera.so、
+          # /usr/bin/qcam），control 里没有 Conflicts/Replaces，dpkg 会以
+          # "trying to overwrite ... which is also in package gstreamer1.0-libcamera" 中止。
+          # 按包描述「不要和发行版 libcamera 混装」的约定，先把发行版那套摘掉；没装的跳过。
+          LCPURGE=""
+          for lp in libcamera0.7 libcamera-ipa libcamera-v4l2 libcamera-dev libcamera-tools libspa-0.2-libcamera gstreamer1.0-libcamera; do
+            if sudo chroot "$R" $CH dpkg-query -W -f='${Status}' "$lp" 2>/dev/null | grep -q 'install ok installed'; then
+              LCPURGE="$LCPURGE $lp"
+            fi
+          done
+          if [ -n "$LCPURGE" ]; then
+            note "摘除发行版 libcamera：$LCPURGE"
+            echo "[lc] 摘除发行版 libcamera：$LCPURGE"
+            sudo chroot "$R" $CH apt-get purge -y $LCPURGE >>"$LOG" 2>&1 \
+              || note "发行版 libcamera 摘除有警告（继续）"
+          fi
+
           sudo chroot "$R" $CH apt-get update \
             -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/caihong.list \
             -o Dir::Etc::sourceparts=- \
