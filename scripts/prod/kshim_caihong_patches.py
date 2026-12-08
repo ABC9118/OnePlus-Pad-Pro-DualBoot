@@ -39,6 +39,17 @@ def patch_boot_cmdline(root: Path) -> None:
     edit(root, "tools/build_external_boot.py", old, new, "关闭诊断槽，保住原厂 cmdline")
 
 
+def patch_menu_chinese(root: Path) -> None:
+    # ext4 模式的这份 Kconfig 被 build_boot_tools.py 原样 copy 成 kShimC 的 .config，
+    # 所以默认语言就在这里定。中文文案 128/128 都在 menu_locale.c 里，字形也已在
+    # 字体子集（它的 required-text 就是扫 menu_locale.c / menu_text.h / menu_atlas.h），
+    # 所以这里只改一个开关就够了，不需要重建字体、不需要翻译。
+    old = "# CONFIG_KSHIM_MENU_CHINESE is not set\n"
+    new = "CONFIG_KSHIM_MENU_CHINESE=y\n"
+    edit(root, "boot/kshim-ext4.config", old, new,
+         "菜单默认简体中文（语言页仍可切回 English）")
+
+
 def patch_device_model_ui(root: Path) -> None:
     # 页脚用 OnePlus Pad Pro · OPD2404（不是 Pad 2 Pro / OPD2413），再接 build 号。
     # 字符集只有 ASCII + U+00B7，都在字体子集的 Latin-1 范围内，不用重建字体。
@@ -183,13 +194,14 @@ def main() -> int:
         raise SystemExit(f"error: {root} 不像 kShimC 源码根目录")
     print("caihong 适配补丁：")
     patch_boot_cmdline(root)
+    patch_menu_chinese(root)
     patch_device_model_ui(root)
     patch_board_enum(root)
     patch_soc_enum(root)
     patch_board_detect(root)
     patch_board_names(root)
     patch_tlmm_keys(root)
-    print("全部补丁已落上（7 处）")
+    print("全部补丁已落上（8 组）")
     return 0
 
 
