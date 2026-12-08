@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 U7 = chr(92) + 'u00b7'  # C 源码里的中点转义，避免本文出现反斜杠
+EDITS = [0]
 
 
 def edit(root: Path, relpath: str, old: str, new: str, why: str) -> None:
@@ -29,6 +30,7 @@ def edit(root: Path, relpath: str, old: str, new: str, why: str) -> None:
             f'error: {relpath} 里待替换文本命中 {n} 次（必须 1 次），补丁失效：{why}'
         )
     p.write_text(s.replace(old, new, 1), encoding='utf-8')
+    EDITS[0] += 1
     print(f'  patched {relpath}: {why}')
 
 
@@ -433,47 +435,80 @@ def patch_language_default(root: Path) -> None:
          '语言默认值跟随编译期（中文），不再写死英文')
 
 
-def patch_key_diag(root: Path) -> None:
-    # 按键全废时这条链有三段可能断：DT 解析（build_keys 返回码与描述符个数）、
-    # SPMI 端口注册（电源/音量加走 PON，靠它）、UFS 打不开 /boot。左下角那行会被
-    # 「启动分区不可用」的提示条盖住，所以改打到左上角页脚行（一定可见）。
+def patch_generic_keys(root: Path) -> None:
+    # UI_ATLAS 构建会把 CONFIG_KSHIM_DIAGNOSTIC_UI_ONLY 打开，此时 build_keys()
+    # 被短路成「return -1」，菜单按键只认 OPD2413 那条旁路
+    # （pad2pro_key_input_prepare 里写死 SPMI 区域地址、PMIC arb 版本
+    # 0x70020000、PON 偏移等），caihong 一条都对不上 → menu_keys 恒为 NULL
+    # → 电源/音量三键全无反应。
+    # 这里恢复通用 DT 解析（PON 子节点 + gpio-keys，本来就是这个上游给
+    # OPD2413 自己解析用的同一条路径），并在旁路没启用时把结果交给菜单。
     src = 'boot/vendor/kshim/src/core/platform.c'
     edit(root, src,
-         '''#include <storage_settings.h>''',
-         '''#include <storage_settings.h>
-#include <stdio.h>''',
-         'platform.c 显式引入 stdio（诊断串用 snprintf）')
-    edit(root, src,
-         '''static int build_keys(const void *fdt)
+         '''static QcomKeys Keys;
+static int build_keys(const void *fdt)
 {
-#if CONFIG_KSHIM_DIAGNOSTIC_UI_ONLY''',
-         '''/* caihong: 诊断串 k=按键初始化 / n=描述符数 / s=SPMI 端口 / b=/boot 返回码 */
-char g_kshim_key_diag[72];
+#if CONFIG_KSHIM_DIAGNOSTIC_UI_ONLY
+    (void)fdt; return -1;
+#elif CONFIG_QCOM_KEYS''',
+         '''static QcomKeys Keys;
+/* caihong: 页脚诊断串。stage 是 /boot 打开失败停在哪一步 */
+char g_kshim_key_diag[96];
+int g_kshim_key_rc = -99;
 extern int g_kshim_boot_rc;
+extern const char *kshim_boot_storage_stage(void);
 static size_t UiKeyCount;
 
 static int build_keys(const void *fdt)
 {
-#if CONFIG_KSHIM_DIAGNOSTIC_UI_ONLY''',
-         '诊断串与描述符计数变量')
+#if CONFIG_QCOM_KEYS''',
+         '恢复通用 DT 按键解析（不再被诊断开关短路）')
+
+    edit(root, src,
+         '''    if (!fdt || QcomKeyFdtAdapterInit(&adapter, fdt))
+        return -1;''',
+         '''    if (!fdt || QcomKeyFdtAdapterInit(&adapter, fdt)) {
+        g_kshim_key_rc = -1;
+        return -1;
+    }''',
+         '记录适配器初始化失败')
+
     edit(root, src,
          '''    dt_parent_index_end();
     if (status || !count)
-        return -1;
-    status = QcomKeysInitEx(&Keys, descriptors, count, kshim_qcom_key_read32,''',
+        return -1;''',
          '''    dt_parent_index_end();
     UiKeyCount = count;
-    if (status || !count)
+    if (status || !count) {
+        g_kshim_key_rc = status ? -2 : -3;
         return -1;
-    status = QcomKeysInitEx(&Keys, descriptors, count, kshim_qcom_key_read32,''',
-         '记录解析出的按键描述符个数')
+    }''',
+         '记录解析结果与描述符个数')
+
+    edit(root, src,
+         '''    QcomKeysSetDebounce(&Keys, CONFIG_QCOM_KEY_DEBOUNCE_SAMPLES);
+    return status;''',
+         '''    QcomKeysSetDebounce(&Keys, CONFIG_QCOM_KEY_DEBOUNCE_SAMPLES);
+    g_kshim_key_rc = status;
+    return status;''',
+         '记录按键表初始化结果')
+
     edit(root, src,
          '''    int keys = build_keys(fdt);''',
          '''    int keys = build_keys(fdt);
     (void)snprintf(g_kshim_key_diag, sizeof(g_kshim_key_diag),
-                   "k%d n%u s%u b%d", keys, (unsigned)UiKeyCount,
+                   "%s k%d/%d n%u s%u b%d", kshim_boot_storage_stage(),
+                   keys, g_kshim_key_rc, (unsigned)UiKeyCount,
                    (unsigned)r->spmi_count, g_kshim_boot_rc);''',
-         '写入按键/SPMI/boot 四项诊断值')
+         '诊断串：stage + 按键 + SPMI + /boot 返回码')
+
+    edit(root, src,
+         '''    int lvgl_status = kshim_lvgl_init(&Lvgl, &Framebuffer, menu_keys);''',
+         '''    /* caihong: 旁路（只对 OPD2413 成立）没启用时，改用通用解析出来的按键表 */
+    if (menu_keys == NULL && g_kshim_key_rc == 0) menu_keys = &Keys;
+    int lvgl_status = kshim_lvgl_init(&Lvgl, &Framebuffer, menu_keys);''',
+         '菜单输入改用通用按键表')
+
     # /boot 打不开时 state.env 一定缺，返回值就是 UFS 链断在哪一段的证据。
     edit(root, 'boot/vendor/kshim/src/core/main.c',
          '''            (void)kshim_boot_state_load((const void *)(uintptr_t)device_tree_address);''',
@@ -484,18 +519,22 @@ static int build_keys(const void *fdt)
          '''#include <boot_state.h>
 int g_kshim_boot_rc = -99;''',
          '定义 g_kshim_boot_rc 默认值 -99（还没走到加载）')
-    at_old = ('  AtlasText(mAtlasRoot, "OnePlus Pad Pro ' + U7 + ' OPD2404 ' + U7
-              + ' v" KSHIM_BUILD_VERSION, mAtlasBodyFont,\n            ATLAS_MUTED, Margin, Margin / 2 + 76, W * 55 / 100, 40);')
-    at_new = ('  {\n    /* caihong: 版本号后面直接挂诊断串，保证真机一眼能看到 */\n'
-              + '    extern char g_kshim_key_diag[72];\n    static char AtlasFooter[160];\n'
-              + '    (void)snprintf(AtlasFooter, sizeof(AtlasFooter),\n'
-              + '                   "OnePlus Pad Pro ' + U7 + ' OPD2404 ' + U7
-              + ' v" KSHIM_BUILD_VERSION " %s",\n'
-              + '                   g_kshim_key_diag);\n'
-              + '    AtlasText(mAtlasRoot, AtlasFooter, mAtlasBodyFont,\n'
-              + '              ATLAS_MUTED, Margin, Margin / 2 + 76, W * 55 / 100, 40);\n  }')
-    edit(root, 'boot/vendor/kshim/src/ui/menu_atlas.h', at_old, at_new,
-         '页脚行追加诊断串（左下角会被提示条盖住）')
+
+    # 页脚：左边型号+版本号，右边单独一段右对齐诊断串，互不挤占。
+    edit(root, 'boot/vendor/kshim/src/ui/menu_atlas.h',
+         '''  AtlasText(mAtlasRoot, "OnePlus Pad Pro ''' + U7 + ''' OPD2404 ''' + U7 + ''' v" KSHIM_BUILD_VERSION, mAtlasBodyFont,
+            ATLAS_MUTED, Margin, Margin / 2 + 76, W * 55 / 100, 40);''',
+         '''  AtlasText(mAtlasRoot, "OnePlus Pad Pro ''' + U7 + ''' OPD2404 ''' + U7 + ''' v" KSHIM_BUILD_VERSION, mAtlasBodyFont,
+            ATLAS_MUTED, Margin, Margin / 2 + 76, W * 44 / 100, 40);
+  {
+    /* caihong: 诊断串单独右对齐，不挤占版本号 */
+    extern char g_kshim_key_diag[96];
+    lv_obj_t *Diag = AtlasText(mAtlasRoot, g_kshim_key_diag, mAtlasBodyFont,
+              ATLAS_MUTED, W * 44 / 100, Margin / 2 + 76, W * 52 / 100, 40);
+    if (Diag != NULL)
+      lv_obj_set_style_text_align(Diag, LV_TEXT_ALIGN_RIGHT, 0);
+  }''',
+         '页脚右侧显示诊断串')
 
 
 def patch_spmi_compat(root: Path) -> None:
@@ -569,13 +608,12 @@ def main() -> int:
     patch_footer_right(root)
     patch_key_identity(root)
     patch_key_layout(root)
-    patch_tlmm_keys_placeholder = None
     patch_slot_fallback(root)
     patch_language_default(root)
-    patch_key_diag(root)
+    patch_generic_keys(root)
     patch_spmi_compat(root)
     patch_build_version(root)
-    print('全部补丁已落上（31 处）')
+    print(f'全部补丁已落上（{EDITS[0]} 处）')
     return 0
 
 
