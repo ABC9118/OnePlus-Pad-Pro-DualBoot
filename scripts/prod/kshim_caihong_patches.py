@@ -6,8 +6,12 @@
 而不是静默失效在设备上表现为怪现象。
 
 用法：
-    python3 scripts/prod/kshim_caihong_patches.py <kShimC 源码根目录>
+    BUILD_VERSION=2026.12.08-r12-abcdef0 \
+        python3 scripts/prod/kshim_caihong_patches.py <kShimC 源码根目录>
+
+BUILD_VERSION 必须由调用方传入（每次构建不同），它会被写进菜单页脚。
 '''
+import os
 import sys
 from pathlib import Path
 
@@ -430,9 +434,9 @@ def patch_language_default(root: Path) -> None:
 
 
 def patch_key_diag(root: Path) -> None:
-    # 按键完全没反应时，这条链有三段可能断：DT 解析（build_keys 返回码与
-    # 描述符个数）、SPMI 端口注册（电源/音量加走 PON，靠它）、TLMM 读
-    # （音量减走 GPIO）。把这三个数打到菜单左下角，一次启动就能定位。
+    # 按键全废时这条链有三段可能断：DT 解析（build_keys 返回码与描述符个数）、
+    # SPMI 端口注册（电源/音量加走 PON，靠它）、UFS 打不开 /boot。左下角那行会被
+    # 「启动分区不可用」的提示条盖住，所以改打到左上角页脚行（一定可见）。
     src = 'boot/vendor/kshim/src/core/platform.c'
     edit(root, src,
          '''#include <storage_settings.h>''',
@@ -443,14 +447,15 @@ def patch_key_diag(root: Path) -> None:
          '''static int build_keys(const void *fdt)
 {
 #if CONFIG_KSHIM_DIAGNOSTIC_UI_ONLY''',
-         '''/* caihong: 按键诊断串，显示在菜单左下角，用于真机取证 */
+         '''/* caihong: 诊断串 k=按键初始化 / n=描述符数 / s=SPMI 端口 / b=/boot 返回码 */
 char g_kshim_key_diag[72];
+extern int g_kshim_boot_rc;
 static size_t UiKeyCount;
 
 static int build_keys(const void *fdt)
 {
 #if CONFIG_KSHIM_DIAGNOSTIC_UI_ONLY''',
-         '按键诊断串与描述符计数变量')
+         '诊断串与描述符计数变量')
     edit(root, src,
          '''    dt_parent_index_end();
     if (status || !count)
@@ -466,22 +471,83 @@ static int build_keys(const void *fdt)
          '''    int keys = build_keys(fdt);''',
          '''    int keys = build_keys(fdt);
     (void)snprintf(g_kshim_key_diag, sizeof(g_kshim_key_diag),
-                   "keys=%d n=%u spmi=%u", keys, (unsigned)UiKeyCount,
-                   (unsigned)r->spmi_count);''',
-         '写入 build_keys 返回码 / 描述符数 / SPMI 端口数')
-    edit(root, 'boot/vendor/kshim/src/ui/menu_atlas.h',
-         '''  mHelp = AtlasText(mAtlasRoot, KSHIM_MENU_TEXT_HELP, mAtlasBodyFont, ATLAS_MUTED,
-            Margin, H - FooterH + 22, W * 40 / 100, 44);''',
-         '''  extern char g_kshim_key_diag[72];
-  mHelp = AtlasText(mAtlasRoot,
-            g_kshim_key_diag[0] ? g_kshim_key_diag : KSHIM_MENU_TEXT_HELP,
-            mAtlasBodyFont, ATLAS_MUTED, Margin, H - FooterH + 22, W * 40 / 100, 44);''',
-         '左下角改为显示按键诊断串（无串时仍显示原提示）')
+                   "k%d n%u s%u b%d", keys, (unsigned)UiKeyCount,
+                   (unsigned)r->spmi_count, g_kshim_boot_rc);''',
+         '写入按键/SPMI/boot 四项诊断值')
+    # /boot 打不开时 state.env 一定缺，返回值就是 UFS 链断在哪一段的证据。
+    edit(root, 'boot/vendor/kshim/src/core/main.c',
+         '''            (void)kshim_boot_state_load((const void *)(uintptr_t)device_tree_address);''',
+         '''            g_kshim_boot_rc = kshim_boot_state_load((const void *)(uintptr_t)device_tree_address);''',
+         '把 /boot 加载返回码留给诊断串')
+    edit(root, 'boot/vendor/kshim/src/core/main.c',
+         '''#include <boot_state.h>''',
+         '''#include <boot_state.h>
+int g_kshim_boot_rc = -99;''',
+         '定义 g_kshim_boot_rc 默认值 -99（还没走到加载）')
+    at_old = ('  AtlasText(mAtlasRoot, "OnePlus Pad Pro ' + U7 + ' OPD2404 ' + U7
+              + ' v" KSHIM_BUILD_VERSION, mAtlasBodyFont,\n            ATLAS_MUTED, Margin, Margin / 2 + 76, W * 55 / 100, 40);')
+    at_new = ('  {\n    /* caihong: 版本号后面直接挂诊断串，保证真机一眼能看到 */\n'
+              + '    extern char g_kshim_key_diag[72];\n    static char AtlasFooter[160];\n'
+              + '    (void)snprintf(AtlasFooter, sizeof(AtlasFooter),\n'
+              + '                   "OnePlus Pad Pro ' + U7 + ' OPD2404 ' + U7
+              + ' v" KSHIM_BUILD_VERSION " %s",\n'
+              + '                   g_kshim_key_diag);\n'
+              + '    AtlasText(mAtlasRoot, AtlasFooter, mAtlasBodyFont,\n'
+              + '              ATLAS_MUTED, Margin, Margin / 2 + 76, W * 55 / 100, 40);\n  }')
+    edit(root, 'boot/vendor/kshim/src/ui/menu_atlas.h', at_old, at_new,
+         '页脚行追加诊断串（左下角会被提示条盖住）')
+
+
+def patch_spmi_compat(root: Path) -> None:
+    # 上游只认 qcom,spmi-pmic-arb 与 canoe 两套写法。caihong(SM8650) 的 arbiter
+    # compatible 是 qcom,sm8650-spmi-pmic-arb，直接 spmi_count=0 → PON 键读不到
+    # → 电源键、音量加全废。这里改成认任何 *-pmic-arb。
+    src = 'boot/vendor/kshim/src/dt/spmi.c'
+    edit(root, src,
+         '''static bool kshim_spmi_bus_at(const void *f, int n, struct kshim_spmi_bus *b)
+{''',
+         '''/* caihong: 任意 Qualcomm *-pmic-arb compatible 都算 SPMI 仲裁器 */
+static bool kshim_spmi_is_arb(const void *f, int n)
+{
+    int len = 0;
+    const char *c = fdt_getprop(f, n, "compatible", &len);
+    if (!c || len <= 0) return false;
+    for (int i = 0; i < len; i += (int)strlen(c + i) + 1) {
+        size_t l = strlen(c + i);
+        if (l >= 9 && strcmp(c + i + l - 9, "-pmic-arb") == 0) return true;
+    }
+    return false;
+}
+
+static bool kshim_spmi_bus_at(const void *f, int n, struct kshim_spmi_bus *b)
+{''',
+         '新增 *-pmic-arb 判定函数')
+    edit(root, src,
+         '''    if (fdt_node_check_compatible(f, n, "qcom,spmi-pmic-arb") == 0) {''',
+         '''    if (kshim_spmi_is_arb(f, n)) {''',
+         'generic 分支认任意 *-pmic-arb')
+    edit(root, src,
+         '''    if (fdt_node_check_compatible(f, parent, "qcom,canoe-spmi-pmic-arb") != 0)''',
+         '''    if (!kshim_spmi_is_arb(f, parent))''',
+         'nested 分支同样认任意 *-pmic-arb')
+
+
+def patch_build_version(root: Path) -> None:
+    # 每次构建都要有唯一版本号，写进菜单页脚（KSHIM_BUILD_VERSION）。
+    # 上游在 UI_ATLAS 打开时把这个宏写死成 pad2pro-atlas-v15。
+    ver = os.environ.get('BUILD_VERSION', '').strip()
+    if not ver:
+        raise SystemExit('error: 缺少环境变量 BUILD_VERSION（每次构建必须不同）')
+    old = '    target_compile_definitions(${OUTPUT_NAME}.elf PRIVATE KSHIM_BUILD_VERSION="pad2pro-atlas-v15")'
+    new = ('    target_compile_definitions(${OUTPUT_NAME}.elf PRIVATE KSHIM_BUILD_VERSION="'
+           + ver + '")')
+    edit(root, 'boot/vendor/kshim/CMakeLists.txt', old, new,
+         '菜单页脚版本号 = 本次构建版本 ' + ver)
 
 
 def main() -> int:
     if len(sys.argv) != 2:
-        raise SystemExit('用法: kshim_caihong_patches.py <kShimC 源码根目录>')
+        raise SystemExit('用法: BUILD_VERSION=<版本> kshim_caihong_patches.py <kShimC 源码根目录>')
     root = Path(sys.argv[1])
     if not (root / 'tools/build_external_boot.py').is_file():
         raise SystemExit(f'error: {root} 不像 kShimC 源码根目录')
@@ -503,10 +569,13 @@ def main() -> int:
     patch_footer_right(root)
     patch_key_identity(root)
     patch_key_layout(root)
+    patch_tlmm_keys_placeholder = None
     patch_slot_fallback(root)
     patch_language_default(root)
     patch_key_diag(root)
-    print('全部补丁已落上（25 处）')
+    patch_spmi_compat(root)
+    patch_build_version(root)
+    print('全部补丁已落上（31 处）')
     return 0
 
 
