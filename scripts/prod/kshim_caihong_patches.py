@@ -11,7 +11,7 @@
 import sys
 from pathlib import Path
 
-U7 = chr(92) + 'u00b7'  # C 源码页脚里的中点转义，避免本文出现反斜杠
+U7 = chr(92) + 'u00b7'  # C 源码里的中点转义，避免本文出现反斜杠
 
 
 def edit(root: Path, relpath: str, old: str, new: str, why: str) -> None:
@@ -318,6 +318,98 @@ def patch_boot_settings_board(root: Path) -> None:
          'detected_valid() 认 caihong（否则会话设置判无效）')
 
 
+def patch_footer_right(root: Path) -> None:
+    # 右下角那行是第二处硬编码（跟页脚不是同一处），上游写死 OPD2413 · SM8750。
+    edit(root, 'boot/vendor/kshim/src/ui/menu_atlas.h',
+         '''  AtlasText(mAtlasRoot, "OPD2413 ''' + U7 + ''' SM8750", mAtlasBodyFont, ATLAS_MUTED,''',
+         '''  AtlasText(mAtlasRoot, "OPD2404 ''' + U7 + ''' SM8650", mAtlasBodyFont, ATLAS_MUTED,''',
+         '右下角状态行改为 OPD2404 · SM8650')
+
+
+def patch_key_identity(root: Path) -> None:
+    # 上游把按键探针钉死在 OPD2413：compatible 必须是 qcom,sunp，model 必须逐字等于
+    # 「Qualcomm Technologies, Inc. Sun MTP,erhai-O DVT」。caihong 是 qcom,pineapple、
+    # model 尾缀 ,caihong，两条都不过就直接 return（status=-1），三键全废。
+    # 这里只把「身份」判定抽出来，两种板型各按自己的串匹配；
+    # 键布局校验（SPMI 区域、必须正好 3 键及其动作）一律保持原样。
+    src = 'boot/vendor/kshim/src/dt/oneplus_pad2pro_key_probe.c'
+    edit(root, src,
+         '''void pad2pro_key_probe_run(const void *fdt, const struct kshim_resources *r,''',
+         '''/* caihong: 身份判定（原来是写死的 OPD2413 双条件） */
+static bool caihong_identity_ok(const void *fdt)
+{
+    if (!fdt || fdt_check_header(fdt)) return false;
+    const char *model = dt_string(fdt, 0, "model");
+    if (fdt_node_check_compatible(fdt, 0, "qcom,sunp") == 0)
+        return model && strcmp(model, "Qualcomm Technologies, Inc. Sun MTP,erhai-O DVT") == 0;
+    if (fdt_node_check_compatible(fdt, 0, "qcom,pineapple") == 0)
+        return model && strstr(model, ",caihong") != NULL;
+    return false;
+}
+
+void pad2pro_key_probe_run(const void *fdt, const struct kshim_resources *r,''',
+         '新增身份判定函数（sunp / pineapple 各按自己的串匹配）')
+
+    edit(root, src,
+         '''    if (!fdt || fdt_check_header(fdt) || fdt_node_check_compatible(fdt, 0, "qcom,sunp")) return;
+    const char *model = dt_string(fdt, 0, "model");
+    if (!model || strcmp(model, "Qualcomm Technologies, Inc. Sun MTP,erhai-O DVT")) return;
+    result->status = -2;''',
+         '''    if (!caihong_identity_ok(fdt)) return;
+    result->status = -2;''',
+         '按键探针身份放行 caihong')
+
+    edit(root, src,
+         '''    if (!fdt || fdt_check_header(fdt) || fdt_node_check_compatible(fdt, 0, "qcom,sunp")) return;
+    const char *model = dt_string(fdt, 0, "model");
+    if (!model || strcmp(model, "Qualcomm Technologies, Inc. Sun MTP,erhai-O DVT")) return;
+    QcomKeyDescriptor descriptors[QCOM_KEYS_MAX];''',
+         '''    if (!caihong_identity_ok(fdt)) return;
+    QcomKeyDescriptor descriptors[QCOM_KEYS_MAX];''',
+         '按键输入层身份放行 caihong')
+
+
+def patch_key_layout(root: Path) -> None:
+    # caihong 的音量− 在 TLMM GPIO6（linux,code=0x72，active-low），不是 PMIC GPIO。
+    # 只放宽「来源」和「基址」两项，掩码 1 / 低有效 / DOWN 动作照旧校验。
+    edit(root, 'boot/vendor/kshim/src/dt/oneplus_pad2pro_key_probe.c',
+         '''        } else if (k->Code == QCOM_KEYCODE_VOLUMEDOWN) {
+            bit = 4;
+            if (k->Base != (QCOM_KEY_SPMI_RESOURCE(0, 0, 1, 0x8d10) | QCOM_KEY_PMIC_GPIO_FLAG) ||
+                k->RegisterOffset || k->Mask != 1 || k->Source != QCOM_KEY_SOURCE_PMIC_GPIO ||
+                k->ActiveLow != 1 || k->Action != QCOM_KEY_ACTION_DOWN) return false;''',
+         '''        } else if (k->Code == QCOM_KEYCODE_VOLUMEDOWN) {
+            bit = 4;
+            bool pmic = k->Source == QCOM_KEY_SOURCE_PMIC_GPIO &&
+                        k->Base == (QCOM_KEY_SPMI_RESOURCE(0, 0, 1, 0x8d10) |
+                                    QCOM_KEY_PMIC_GPIO_FLAG);
+            bool tlmm = k->Source == QCOM_KEY_SOURCE_GPIO;
+            if ((!pmic && !tlmm) || k->RegisterOffset || k->Mask != 1 ||
+                k->ActiveLow != 1 || k->Action != QCOM_KEY_ACTION_DOWN) return false;''',
+         '音量− 允许来自 TLMM GPIO（caihong 的 GPIO6）')
+
+
+def patch_slot_fallback(root: Path) -> None:
+    # caihong 的 ABL 把 androidboot.slot_suffix 放进 bootconfig/initrd，shim 的
+    # /chosen 里没有（已实测：只有 bootargs/kaslr-seed/initrd-*/stdout-path），
+    # 所以先试 DT 的 firmware/android，再按「只用 boot_a」的事实落 A。
+    edit(root, 'boot/vendor/kshim/src/core/platform.c',
+         '''    for (size_t i=0; i<menu->pages[0].count; ++i)
+        if (menu->pages[0].actions[i] == MENU_PAYLOAD &&''',
+         '''    if (slot[0] == 0) {
+        int fw = fdt_path_offset(menu->fdt, "/firmware/android");
+        int flen = 0;
+        const char *sfx = fw >= 0 ? fdt_getprop(menu->fdt, fw, "slot-suffix", &flen) : NULL;
+        if (sfx && flen >= 2 && sfx[0] == '_' && (sfx[1] == 'a' || sfx[1] == 'b')) {
+            slot[0] = sfx[1] == 'a' ? 'A' : 'B'; slot[1] = 0;
+        }
+    }
+    if (slot[0] == 0) { slot[0] = 'A'; slot[1] = 0; }
+    for (size_t i=0; i<menu->pages[0].count; ++i)
+        if (menu->pages[0].actions[i] == MENU_PAYLOAD &&''',
+         '槽位兜底：firmware/android 取不到就落 A（不再显示 Unknown）')
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         raise SystemExit('用法: kshim_caihong_patches.py <kShimC 源码根目录>')
@@ -339,7 +431,11 @@ def main() -> int:
     patch_boot_partition_lookup(root)
     patch_manifest_device(root)
     patch_boot_settings_board(root)
-    print('全部补丁已落上（14 处）')
+    patch_footer_right(root)
+    patch_key_identity(root)
+    patch_key_layout(root)
+    patch_slot_fallback(root)
+    print('全部补丁已落上（19 处）')
     return 0
 
 
