@@ -1,0 +1,94 @@
+name: 01b-build-rootfs-base
+
+# ubuntu-base 路线的 rootfs 产线（与 01 并行，01 不动）
+#
+# 底包来自 cdimage 的 ubuntu-base-<release>-base-arm64.tar.gz，
+# 桌面用 ubuntu-desktop 元包解析，所以升级到新发行版只需要改 series/release 两个输入。
+#
+# 逻辑全在 scripts/prod/build_rootfs_base.sh，本文件只做参数与调度。
+
+on:
+  workflow_dispatch:
+    inputs:
+      series:        {description: 'codename（26.04.x=resolute，26.10=stonking）', type: string, required: true, default: 'resolute'}
+      release:       {description: '版本号（决定底包与 manifest 地址）', type: string, required: true, default: '26.04.1'}
+      stage:         {description: 'g2 只验 ext4 / g3 出包', type: choice, required: false, default: 'g3', options: [g2, g3]}
+      deb_tag:       {description: 'caihong-debs tag（留空=最新）', type: string, required: false, default: ''}
+      user_name:     {description: '普通用户名', type: string, required: false, default: 'caihong'}
+      user_password: {description: '普通用户密码（留空=caihong）', type: string, required: false, default: ''}
+      root_password: {description: 'root 密码（留空=root）', type: string, required: false, default: ''}
+      publish:       {description: '是否建 Release', type: boolean, required: false, default: false}
+      install_snaps: {description: '打包 App Center 等 snap（首启离线安装）', type: boolean, required: false, default: true}
+      trim_docs:     {description: '裁文档/man（省 350-500 MiB）', type: boolean, required: false, default: true}
+      trim_locales:  {description: '裁非中英 locale（省 250-350 MiB）', type: boolean, required: false, default: true}
+      trim_firmware: {description: '裁非高通固件（省 260-400 MiB）', type: boolean, required: false, default: true}
+      zstd_level:    {description: '镜像压缩级别（3=总时长最优，19=体积最小）', type: string, required: false, default: '3'}
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: 01b-build-rootfs-base-${{ inputs.release }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ inputs.release }} base ${{ inputs.stage }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/deb-packaging
+          fetch-depth: 0
+
+      - name: 依赖
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zstd e2fsprogs android-sdk-libsparse-utils dpkg-dev rsync curl xz-utils
+
+      - name: 构建 rootfs
+        env:
+          SERIES: ${{ inputs.series }}
+          RELEASE: ${{ inputs.release }}
+          STAGE: ${{ inputs.stage }}
+          PUBLISH: ${{ inputs.publish }}
+          DEB_TAG: ${{ inputs.deb_tag }}
+          USER_NAME: ${{ inputs.user_name }}
+          USER_PASS: ${{ inputs.user_password }}
+          ROOT_PASS: ${{ inputs.root_password }}
+          INSTALL_SNAPS: ${{ inputs.install_snaps }}
+          TRIM_DOCS: ${{ inputs.trim_docs }}
+          TRIM_LOCALES: ${{ inputs.trim_locales }}
+          TRIM_FIRMWARE: ${{ inputs.trim_firmware }}
+          IMG_ZSTD_LEVEL: ${{ inputs.zstd_level }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "$USER_PASS" ]; then export USER_PASS="$USER_NAME"; fi
+          if [ -z "$ROOT_PASS" ]; then export ROOT_PASS="root"; fi
+          bash scripts/prod/build_rootfs_base.sh
+
+      - name: 应用面校验
+        if: always() && inputs.stage == 'g3'
+        env:
+          REPORT: ${{ github.workspace }}/ops/g3-report-base.md
+        run: |
+          R="${RUNNER_TEMP}/rootfs-base/rootfs"
+          if [ -d "$R" ]; then
+            bash scripts/prod/verify_apps.sh "$R" "${{ inputs.release }}"
+          else
+            echo "rootfs 不存在，跳过"
+          fi
+
+      - name: 报告入仓
+        if: always()
+        run: |
+          git config user.name "caihong-bot"
+          git config user.email "bot@users.noreply.github.com"
+          [ -s ops/g3-report-base.md ] || exit 0
+          git add ops/g3-report-base.md
+          git diff --cached --quiet && exit 0
+          git commit -m "base(${{ inputs.stage }}): 报告 $(date -u +%FT%TZ)"
+          git pull --rebase --autostash || true
+          git push || true
