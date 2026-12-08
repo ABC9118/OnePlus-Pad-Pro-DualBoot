@@ -252,16 +252,29 @@ overlay_one() {
     { echo; echo "## 叠层失败 $label"; echo '```'; tail -20 "$RUNNER_TEMP/unsq-$label.log"; echo '```'; } >> "$REPORT"
     return 1
   fi
+  # 本层里的 c 0:0 不是设备，是「这一层没有这个文件」的 whiteout（中文层有 3343 个）。
+  # cp -a 会把它原样建成字符设备，之后 dpkg 读 /var/lib/dpkg/info/*.list 时 open()
+  # 直接 ENXIO（No such device or address），装配死在「Reading database」阶段。
+  # 按 overlay 语义处理：目标树同名路径删掉，whiteout 本身不进 rootfs。
+  WH="$RUNNER_TEMP/whiteout-$label.txt"
+  sudo find "$tmp" -type c -exec stat -c '%t %T %n' {} + 2>/dev/null \
+    | awk '$1=="0" && $2=="0" {sub(/^[0-9a-f]+ [0-9a-f]+ /, ""); print}' > "$WH"
+  NWH=$(wc -l < "$WH")
+  if [ "$NWH" -gt 0 ]; then
+    sed "s|^$tmp/|$ROOTFS/|" "$WH" | sudo xargs -d '\n' -r rm -rf
+    sudo xargs -d '\n' -r rm -f < "$WH"
+  fi
   sudo cp -a "$tmp/." "$ROOTFS/" 2> "$RUNNER_TEMP/cp-$label.log" || true
   NERR=$(wc -l < "$RUNNER_TEMP/cp-$label.log" 2>/dev/null || echo 0)
   sudo rm -rf "$tmp"
-  echo "[$label] 已合并，用时 $(( $(date +%s) - t0 ))s, cp 提示 ${NERR} 行, rootfs $(sudo du -sh "$ROOTFS" | cut -f1)"
+  echo "[$label] 已合并，用时 $(( $(date +%s) - t0 ))s, whiteout ${NWH}, cp 提示 ${NERR} 行, rootfs $(sudo du -sh "$ROOTFS" | cut -f1)"
   {
     echo
     echo "## 叠层 $label"
     echo '```'
     echo "用时 $(( $(date +%s) - t0 ))s"
     echo "体积 $(sudo du -sh "$ROOTFS" | cut -f1)"
+    echo "whiteout 条目 ${NWH}"
     echo "cp 提示行数 ${NERR}"
     head -8 "$RUNNER_TEMP/cp-$label.log" 2>/dev/null || true
     echo '```'
@@ -459,6 +472,15 @@ sudo rm -f "$R/etc/resolv.conf"
 sudo cp /etc/resolv.conf "$R/etc/resolv.conf" 2>/dev/null || echo 'nameserver 223.5.5.5' | sudo tee "$R/etc/resolv.conf" >/dev/null
 
 CH="env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=dumb DEBIAN_FRONTEND=noninteractive"
+
+# 兜底：dpkg 数据库里的 .list 必须是普通文件。底层包里若混进 c 0:0，dpkg 一读就 ENXIO。
+# 正常路径上 overlay_one 已清干净，这里只兜剩下的一层，并把数量打进日志。
+BADLIST=$(sudo find "$R/var/lib/dpkg/info" -maxdepth 1 -name '*.list' ! -type f 2>/dev/null || true)
+if [ -n "$BADLIST" ]; then
+  echo "::warning::dpkg/info 下有非普通文件的 .list，就地置空"
+  printf '%s\n' "$BADLIST" | head -20
+  printf '%s\n' "$BADLIST" | while IFS= read -r f; do sudo rm -f "$f"; sudo install -m 644 /dev/null "$f"; done
+fi
 
 sudo chroot "$R" $CH apt-get update \
   -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/caihong.list \
