@@ -84,10 +84,14 @@ say "生成载荷树"
 TREE="$RUNNER_TEMP/armada_boot_tree"
 rm -rf "$TREE"
 mkdir -p "$TREE/kshim"
-# 菜单的会话设置存在 /boot/kshim/state.env，规格是 2 slot × 4096 B = 8192 B。
-# 全零内容会被判成「空状态」直接进 READY，写入立即可用；用 dd 而非 truncate，
-# 避免生成稀疏文件被 kshim_ext_state_locate() 判成 INVALID。
-dd if=/dev/zero of="$TREE/kshim/state.env" bs=4096 count=2 status=none
+# 菜单的会话设置存在 /boot/kshim/state.env，规格是 2 slot x 4096 B = 8192 B。
+# 内容必须是「空状态」，但块必须真实分配：
+#   1) mke2fs -d 会把全零文件写成稀疏空洞（实测 Blockcount: 0）；
+#   2) shim 的 kshim_ext4_map_span() 遇到 pblock==0（空洞/未写 extent）直接判 FORMAT，
+#      菜单就报「配置文件无效」。
+# '#' 同时在 slot_is_empty() 的白名单里（'#'、'\n'、CR、空格），所以用 '#' 填充：
+# 既真实占块、又被当作空 slot，加载后进 READY，写入立即可用。
+head -c 8192 /dev/zero | tr '\0' '#' > "$TREE/kshim/state.env"
 VER="$TREE/kshim/systems/$KSHIM_SYSTEM_ID/versions/$KSHIM_BOOT_ID"
 mkdir -p "$VER"
 cp out/kernel/Image "$VER/Image"
@@ -179,11 +183,18 @@ PY
 debugfs -R "ls -l /kshim/systems/$KSHIM_SYSTEM_ID/versions/$KSHIM_BOOT_ID" "$IMG" 2>/dev/null \
   | grep -q Image || red "镜像里找不到 Image，mkfs -d 没把载荷写进去"
 
-# state.env 必须真的进了镜像：它是菜单保存设置的前提，缺了就只能用默认值。
+# state.env 必须「大小 8192 + 两块连续实分配」，否则 shim 会报无效：
+# 大小不对 → KSHIM_STORAGE_FORMAT；空洞/不连续 → map_span() 同样 FORMAT。
 rm -f "$RUNNER_TEMP/state.chk"
 debugfs -R "dump -p /kshim/state.env $RUNNER_TEMP/state.chk" "$IMG" >/dev/null 2>&1 || true
 [ "$(stat -c%s "$RUNNER_TEMP/state.chk" 2>/dev/null || echo 0)" = "8192" ] \
   || red "镜像里没有 8 KiB 的 /kshim/state.env，菜单设置无法保存"
+BLK=$(debugfs -R "blocks /kshim/state.env" "$IMG" 2>/dev/null | grep -oE '[0-9]+' | head -2 | tr '\n' ' ')
+set -- $BLK
+if [ $# -lt 2 ] || [ "$(( $2 - $1 ))" != "1" ]; then
+  red "state.env 不是「2 块连续实分配」（blocks: ${BLK:-空}），菜单会判无效"
+fi
+echo "state.env: 8192 字节，物理块 $1/$2 连续"
 
 # ---------------------------------------------------------------------------
 # 5) 可选：打带菜单的 boot.img（实验，需要 caihong 设备适配）
@@ -327,7 +338,7 @@ say "收尾"
   echo "system_id: $KSHIM_SYSTEM_ID"
   echo "boot_id: $KSHIM_BOOT_ID"
   echo "armada_boot_bytes: $(stat -c%s "$IMG")"
-  echo "state_env: /kshim/state.env 8192 字节（已内置，菜单可直接保存设置）"
+  echo "state_env: /kshim/state.env 8192 字节，'#' 填充（实分配、被判空状态）"
   echo "diag_slots: disabled（保留原厂 cmdline）"
   echo "menu_language: zh-CN 默认（菜单内可切 English）"
   echo "caihong_patches: $(grep -o '（[0-9]* 处）' "$OUT/caihong-patches.txt" 2>/dev/null | tr -d '（）' || echo 未构建)"
@@ -335,7 +346,7 @@ say "收尾"
   echo
   echo "刷入（P2 完成分区后）："
   echo "  fastboot flash ARMADA_BOOT ARMADA_BOOT.img"
-  echo "  fastboot flash boot boot_kshim.img      # 仅当存在，需先处理 vbmeta"
+  echo "  fastboot flash boot boot_kshim.img      # 需先禁用 vbmeta 校验，否则锁回 bootloader"
 } > "$OUT/BOOT-INFO.txt"
 cat "$OUT/BOOT-INFO.txt"
 ( cd "$OUT" && sha256sum ARMADA_BOOT.img > SHA256SUMS && [ -f boot_kshim.img ] && sha256sum boot_kshim.img >> SHA256SUMS || true )
