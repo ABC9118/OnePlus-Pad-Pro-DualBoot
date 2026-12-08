@@ -480,3 +480,35 @@ static int build_keys(const void *fdt)
 
 
 def main() -> int:
+    if len(sys.argv) != 2:
+        raise SystemExit('用法: kshim_caihong_patches.py <kShimC 源码根目录>')
+    root = Path(sys.argv[1])
+    if not (root / 'tools/build_external_boot.py').is_file():
+        raise SystemExit(f'error: {root} 不像 kShimC 源码根目录')
+    print('caihong 适配补丁：')
+    patch_boot_cmdline(root)
+    patch_menu_chinese(root)
+    patch_device_model_ui(root)
+    patch_board_enum(root)
+    patch_soc_enum(root)
+    patch_board_detect(root)
+    patch_board_names(root)
+    patch_tlmm_keys(root)
+    patch_ufs_profile(root)
+    patch_ufs_probe_boards(root)
+    patch_ext4_menu_entry(root)
+    patch_boot_partition_lookup(root)
+    patch_manifest_device(root)
+    patch_boot_settings_board(root)
+    patch_footer_right(root)
+    patch_key_identity(root)
+    patch_key_layout(root)
+    patch_slot_fallback(root)
+    patch_language_default(root)
+    patch_key_diag(root)
+    print('全部补丁已落上（25 处）')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
