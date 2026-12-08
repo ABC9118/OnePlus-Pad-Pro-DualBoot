@@ -11,6 +11,7 @@ on:
   push:
     paths:
       - 'scripts/prod/build_kshim.sh'
+      - 'scripts/prod/kshim_caihong_patches.py'
       - 'config/kshim.env'
       - 'config/partitions.env'
       - 'config/cmdline.txt'
