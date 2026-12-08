@@ -22,6 +22,7 @@ set -euo pipefail
 
 set -a; . ./config/kshim.env; . ./config/partitions.env; set +a
 
+REPO_ROOT="$PWD"
 OUT=out/kshim
 mkdir -p "$OUT" "$RUNNER_TEMP"
 
@@ -185,30 +186,14 @@ if [ "$KSHIM_WITH_BOOT" = "1" ]; then
   git clone --quiet --depth 1 --branch "$KSHIM_REF" "$KSHIM_REPO" "$WORK"
   echo "$KSHIM_REPO @ $KSHIM_REF -> $(git -C "$WORK" rev-parse --short HEAD)" | tee "$OUT/kshim-source.txt"
 
-  # ---- caihong 适配补丁（不 fork 上游）------------------------------------
-  # 上游 build_external_boot.py 会无条件把三个诊断槽（~240 B）写进 boot 头的
-  # cmdline 字段（header[44:1580]）。原厂该字段是空的，ABL 运行时才会在它后面
-  # 拼上一大串（包含 touch_panel0=0:novatek,nf_nt36532、rootwait、ro、init=/init）。
-  # 注入后总长超出 ABL 的缓冲，尾部被截断：实测 /proc/cmdline 丢掉了
-  #   touch_panel0= / rootwait / ro / init=/init / silent_boot.mode
-  # 于是 Oplus Novatek 触摸驱动自检报
-  #   "commandline not match, please update dts" → "probe of spi0.0 failed"
-  # 表现就是安卓能进、但完全无触摸。这里把该语句改成 slots = b''（回到原厂行为）。
-  # 代价：shim 的诊断回填关闭（caihong 上原本也全是失败值 rc=-1/en=0，无损失）。
-  python3 - "$WORK/tools/build_external_boot.py" <<'PY'
-import sys
-p = sys.argv[1]
-s = open(p, encoding='utf-8').read()
-old = ("    slots = ' '.join(k+'='+value for k in "
-       "('kshimreport.kshim_probe','kshimreport.kshim_s0','androidboot.kshim_s1')).encode()")
-new = "    slots = b''  # caihong: 不注入诊断槽，避免撑爆 ABL cmdline 截断 touch_panel0="
-if old not in s:
-    sys.exit('error: 上游 build_external_boot.py 的诊断槽语句变了，patch 未命中')
-open(p, 'w', encoding='utf-8').write(s.replace(old, new, 1))
-print('patched build_external_boot.py: 诊断槽已关闭（保留原厂 cmdline）')
-PY
-  grep -q "caihong: 不注入诊断槽" "$WORK/tools/build_external_boot.py" \
-    || red "诊断槽补丁没落上，不要继续打包"
+  # ---- caihong 适配补丁（不 fork 上游，6 处，全部带命中断言）---------------
+  # 1) 关掉 boot 头诊断槽，保住 ABL 拼出的原厂 cmdline（否则截断 touch_panel0= →
+  #    无触摸）；2) 页脚不再写死 Pad 2 Pro；3) 新增 caihong board 枚举；
+  # 4) pineapple + ",caihong" 指纹识别；5) 型号/代码显示；6) TLMM 按键支持 SM8650。
+  say "打 caihong 适配补丁"
+  python3 "$REPO_ROOT/scripts/prod/kshim_caihong_patches.py" "$WORK" | tee "$OUT/caihong-patches.txt"
+  grep -q "全部补丁已落上" "$OUT/caihong-patches.txt" \
+    || red "caihong 适配补丁没全部落上，不要继续打包"
 
   rm -rf "$RUNNER_TEMP/stock"
   mkdir -p "$RUNNER_TEMP/stock"
@@ -258,7 +243,6 @@ json.dump(d, open(p, 'w'), indent=2)
 print('toolchain image_id ->', image)
 PY
 
-  REPO_ROOT="$PWD"
   # 先确认容器里真有交叉编译器（只是版本名不对，configure 就会红，看不出原因）
   docker run --rm --network=none "$KSHIM_TOOLCHAIN_IMAGE" bash -lc \
     'aarch64-linux-gnu-gcc -dumpversion; cmake --version | head -1; ninja --version' \
@@ -323,11 +307,12 @@ say "收尾"
   echo "boot_id: $KSHIM_BOOT_ID"
   echo "armada_boot_bytes: $(stat -c%s "$IMG")"
   echo "diag_slots: disabled（保留原厂 cmdline）"
+  echo "caihong_patches: 6（cmdline / 页脚 / 枚举 / 指纹 / 型号 / TLMM 按键）"
   echo "built_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
   echo "刷入（P2 完成分区后）："
   echo "  fastboot flash ARMADA_BOOT ARMADA_BOOT.img"
-  echo "  fastboot flash boot boot_kshim.img      # 仅当存在"
+  echo "  fastboot flash boot boot_kshim.img      # 仅当存在，需先处理 vbmeta"
 } > "$OUT/BOOT-INFO.txt"
 cat "$OUT/BOOT-INFO.txt"
 ( cd "$OUT" && sha256sum ARMADA_BOOT.img > SHA256SUMS && [ -f boot_kshim.img ] && sha256sum boot_kshim.img >> SHA256SUMS || true )
