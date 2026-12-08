@@ -410,34 +410,73 @@ def patch_slot_fallback(root: Path) -> None:
          '槽位兜底：firmware/android 取不到就落 A（不再显示 Unknown）')
 
 
+def patch_language_default(root: Path) -> None:
+    # kshim_ext_state_defaults() 把语言默认值写死成 EN，而 main.c 在加载
+    # state.env 之后无条件 kshim_menu_set_language(ext_state->values.language)。
+    # 全新安装没有 state.env，于是第一次进菜单就是英文（右上角显示 English），
+    # 把 CONFIG_KSHIM_MENU_CHINESE=y 完全盖掉。默认值改为跟随编译期语言；
+    # 用户手动切过语言的仍以 state.env 为准。
+    edit(root, 'boot/vendor/kshim/src/core/boot_state.c',
+         '''#include <boot_state.h>
+#include <ext4_boot.h>''',
+         '''#include <boot_state.h>
+#include <ext4_boot.h>
+#include <menu_locale.h>''',
+         'boot_state.c 引入 menu_locale.h')
+    edit(root, 'boot/vendor/kshim/src/core/boot_state.c',
+         '''    out->language = (uint8_t)KSHIM_MENU_LANG_EN;''',
+         '''    out->language = (uint8_t)kshim_menu_get_language();''',
+         '语言默认值跟随编译期（中文），不再写死英文')
+
+
+def patch_key_diag(root: Path) -> None:
+    # 按键完全没反应时，这条链有三段可能断：DT 解析（build_keys 返回码与
+    # 描述符个数）、SPMI 端口注册（电源/音量加走 PON，靠它）、TLMM 读
+    # （音量减走 GPIO）。把这三个数打到菜单左下角，一次启动就能定位。
+    src = 'boot/vendor/kshim/src/core/platform.c'
+    edit(root, src,
+         '''#include <storage_settings.h>''',
+         '''#include <storage_settings.h>
+#include <stdio.h>''',
+         'platform.c 显式引入 stdio（诊断串用 snprintf）')
+    edit(root, src,
+         '''static int build_keys(const void *fdt)
+{
+#if CONFIG_KSHIM_DIAGNOSTIC_UI_ONLY''',
+         '''/* caihong: 按键诊断串，显示在菜单左下角，用于真机取证 */
+char g_kshim_key_diag[72];
+static size_t UiKeyCount;
+
+static int build_keys(const void *fdt)
+{
+#if CONFIG_KSHIM_DIAGNOSTIC_UI_ONLY''',
+         '按键诊断串与描述符计数变量')
+    edit(root, src,
+         '''    dt_parent_index_end();
+    if (status || !count)
+        return -1;
+    status = QcomKeysInitEx(&Keys, descriptors, count, kshim_qcom_key_read32,''',
+         '''    dt_parent_index_end();
+    UiKeyCount = count;
+    if (status || !count)
+        return -1;
+    status = QcomKeysInitEx(&Keys, descriptors, count, kshim_qcom_key_read32,''',
+         '记录解析出的按键描述符个数')
+    edit(root, src,
+         '''    int keys = build_keys(fdt);''',
+         '''    int keys = build_keys(fdt);
+    (void)snprintf(g_kshim_key_diag, sizeof(g_kshim_key_diag),
+                   "keys=%d n=%u spmi=%u", keys, (unsigned)UiKeyCount,
+                   (unsigned)r->spmi_count);''',
+         '写入 build_keys 返回码 / 描述符数 / SPMI 端口数')
+    edit(root, 'boot/vendor/kshim/src/ui/menu_atlas.h',
+         '''  mHelp = AtlasText(mAtlasRoot, KSHIM_MENU_TEXT_HELP, mAtlasBodyFont, ATLAS_MUTED,
+            Margin, H - FooterH + 22, W * 40 / 100, 44);''',
+         '''  extern char g_kshim_key_diag[72];
+  mHelp = AtlasText(mAtlasRoot,
+            g_kshim_key_diag[0] ? g_kshim_key_diag : KSHIM_MENU_TEXT_HELP,
+            mAtlasBodyFont, ATLAS_MUTED, Margin, H - FooterH + 22, W * 40 / 100, 44);''',
+         '左下角改为显示按键诊断串（无串时仍显示原提示）')
+
+
 def main() -> int:
-    if len(sys.argv) != 2:
-        raise SystemExit('用法: kshim_caihong_patches.py <kShimC 源码根目录>')
-    root = Path(sys.argv[1])
-    if not (root / 'tools/build_external_boot.py').is_file():
-        raise SystemExit(f'error: {root} 不像 kShimC 源码根目录')
-    print('caihong 适配补丁：')
-    patch_boot_cmdline(root)
-    patch_menu_chinese(root)
-    patch_device_model_ui(root)
-    patch_board_enum(root)
-    patch_soc_enum(root)
-    patch_board_detect(root)
-    patch_board_names(root)
-    patch_tlmm_keys(root)
-    patch_ufs_profile(root)
-    patch_ufs_probe_boards(root)
-    patch_ext4_menu_entry(root)
-    patch_boot_partition_lookup(root)
-    patch_manifest_device(root)
-    patch_boot_settings_board(root)
-    patch_footer_right(root)
-    patch_key_identity(root)
-    patch_key_layout(root)
-    patch_slot_fallback(root)
-    print('全部补丁已落上（19 处）')
-    return 0
-
-
-if __name__ == '__main__':
-    sys.exit(main())
