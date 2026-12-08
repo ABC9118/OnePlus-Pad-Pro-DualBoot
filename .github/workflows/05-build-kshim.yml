@@ -11,6 +11,16 @@ run-name: 05-build-kshim #${{ github.run_number }}
 #   ARMADA_BOOT.img   默认产出，P2 分完区就能刷，不依赖 boot.img 改造。
 #   boot_kshim.img    传 with_boot=true 才产出，依赖 caihong 设备适配（见 docs/P3-KSHIM.md）。
 #
+# 交付形态（2026-12-08 起）：只出一个 artifact，里面就是能直接刷的包，不再分两份、
+# 也不带内核中间物。包内固定只留六个文件：
+#   boot_kshim-<VER>.img
+#   ARMADA_BOOT-<VER>.img
+#   BOOT-INFO.txt
+#   kshim-source.txt
+#   kernel-run.txt
+#   SHA256SUMS
+# 多一个少一个都算错，改上传步骤时别顺手把 out/kshim 整目录挂上去。
+#
 # 每次构建都有唯一版本号（日期-run号-短提交），写进 BOOT-INFO、artifact 名、镜像文件名，
 # 并通过 BUILD_VERSION 传进 kShimC 菜单页脚。不要用固定 1.0.0 这类号。
 #
@@ -108,46 +118,63 @@ jobs:
           echo "armada_boot_bytes=$SZ" >> "$GITHUB_STEP_SUMMARY"
           ls -l out/kshim
 
-      - name: 写入版本号并生成带版本名镜像
+      - name: 整理发布包（只留六个文件）
         run: |
           set -euo pipefail
           V='${{ steps.ver.outputs.ver }}'
-          echo "build_version: $V" >> out/kshim/BOOT-INFO.txt
-          echo "image_armada_boot: ARMADA_BOOT-$V.img" >> out/kshim/BOOT-INFO.txt
-          cp out/kshim/ARMADA_BOOT.img "out/kshim/ARMADA_BOOT-$V.img"
+          STAGE=out/release
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+
+          # BOOT-INFO 先补上版本行，再拷进包里（不把 out/kshim 里那份原样搬）
+          {
+            echo "build_version: $V"
+            echo "image_armada_boot: ARMADA_BOOT-$V.img"
+            if [ -f out/kshim/boot_kshim.img ]; then
+              echo "image_boot_kshim: boot_kshim-$V.img"
+            fi
+            echo
+            cat out/kshim/BOOT-INFO.txt
+          } > "$STAGE/BOOT-INFO.txt"
+
+          cp out/kshim/ARMADA_BOOT.img "$STAGE/ARMADA_BOOT-$V.img"
           if [ -f out/kshim/boot_kshim.img ]; then
-            echo "image_boot_kshim: boot_kshim-$V.img" >> out/kshim/BOOT-INFO.txt
-            cp out/kshim/boot_kshim.img "out/kshim/boot_kshim-$V.img"
+            cp out/kshim/boot_kshim.img "$STAGE/boot_kshim-$V.img"
           fi
-          cat out/kshim/BOOT-INFO.txt
-          ls -l out/kshim
+          cp out/kshim/kernel-run.txt "$STAGE/kernel-run.txt"
+          if [ -f out/kshim/kshim-source.txt ]; then
+            cp out/kshim/kshim-source.txt "$STAGE/kshim-source.txt"
+          fi
 
-      - name: 上传 artifact（ARMADA_BOOT）
+          # 校验和按带版本号的实际文件名重算，不拷旧的那份
+          ( cd "$STAGE" && sha256sum ./*.img > SHA256SUMS && cat SHA256SUMS )
+
+          echo "--- 发布包内容 ---"
+          ls -l "$STAGE"
+
+          # 硬门：只允许这六个文件名
+          for f in "$STAGE"/*; do
+            b=$(basename "$f")
+            case "$b" in
+              "ARMADA_BOOT-$V.img"|"boot_kshim-$V.img"|BOOT-INFO.txt|kshim-source.txt|kernel-run.txt|SHA256SUMS) ;;
+              *) echo "::error::发布包出现了不该有的文件：$b"; exit 1 ;;
+            esac
+          done
+          for f in "ARMADA_BOOT-$V.img" BOOT-INFO.txt kernel-run.txt SHA256SUMS; do
+            test -f "$STAGE/$f" || { echo "::error::发布包缺 $f"; exit 1; }
+          done
+          if [ "${{ inputs.with_boot }}" = "true" ]; then
+            for f in "boot_kshim-$V.img" kshim-source.txt; do
+              test -f "$STAGE/$f" || { echo "::error::with_boot=true 但发布包缺 $f"; exit 1; }
+            done
+          fi
+          echo "package_files: $(cd "$STAGE" && ls -1 | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传 artifact（单包）
         uses: actions/upload-artifact@v4
         with:
-          name: caihong-armada-boot-${{ steps.ver.outputs.ver }}
-          path: |
-            out/kshim/ARMADA_BOOT.img
-            out/kshim/ARMADA_BOOT-*.img
-            out/kshim/BOOT-INFO.txt
-            out/kshim/SHA256SUMS
-            out/kshim/kernel-run.txt
-            out/kernel/Image
-            out/kernel/sm8650-oneplus-caihong.dtb
-          retention-days: 30
-          if-no-files-found: error
-
-      - name: 上传 artifact（boot_kshim，可选）
-        if: inputs.with_boot
-        uses: actions/upload-artifact@v4
-        with:
-          name: caihong-boot-kshim-${{ steps.ver.outputs.ver }}
-          path: |
-            out/kshim/boot_kshim.img
-            out/kshim/boot_kshim-*.img
-            out/kshim/stock-boot.img
-            out/kshim/kshim-source.txt
-            out/kshim/BOOT-INFO.txt
+          name: caihong-kshim-${{ steps.ver.outputs.ver }}
+          path: out/release/*
           retention-days: 30
           if-no-files-found: error
 
@@ -159,7 +186,4 @@ jobs:
         run: |
           set -euo pipefail
           gh release view "$REL" >/dev/null || { echo "::error::release $REL 不存在"; exit 1; }
-          gh release upload "$REL" out/kshim/ARMADA_BOOT.img out/kshim/ARMADA_BOOT-*.img out/kshim/BOOT-INFO.txt out/kshim/SHA256SUMS --clobber
-          if [ -f out/kshim/boot_kshim.img ]; then
-            gh release upload "$REL" out/kshim/boot_kshim.img out/kshim/boot_kshim-*.img --clobber
-          fi
+          gh release upload "$REL" out/release/* --clobber
