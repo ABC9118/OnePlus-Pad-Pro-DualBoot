@@ -1,0 +1,15 @@
+# 第三方应用清单 —— 每行四个字段，制表符分隔
+#   name <TAB> kind <TAB> 值 <TAB> sha256（未知写 -）
+#   kind=apt 时第三字段是包名，随 ubuntu-desktop 一次解析安装
+#   kind=deb 时第三字段是直链，构建时下载并校验（sha 为 - 则跳过校验但记入报告）
+#
+# 锁版本的意义：这四个 "latest" 地址会漂，今天和三个月后构建出的不是同一个镜像。
+# 拿到新版本后把下面的 URL 和 sha256 一起改掉即可。
+ghostty	apt	ghostty	-
+micro	apt	micro	-
+vscode	deb	https://update.code.visualstudio.com/latest/linux-deb-arm64/stable	-
+chrome	deb	https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb	-
+onlyoffice	deb	https://download.onlyoffice.com/install/desktop/editors/linux/onlyoffice-desktopeditors_arm64.deb	-
+flclash	deb	https://github.com/concord-net/FlClash/releases/download/v0.9.5/FlClash-0.9.5-linux-arm64.deb	-
+spark-store	deb	https://gitee.com/spark-store-project/spark-store/releases/download/5.3.6/spark-store_5.3.6_arm64.deb	-
+pad-osk	deb	https://raw.githubusercontent.com/HOSHINO61/ubuntu-pad-keyboard/master/dist/pad-osk_1.1.2_all.deb	-
