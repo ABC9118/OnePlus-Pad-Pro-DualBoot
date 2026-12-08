@@ -185,6 +185,31 @@ if [ "$KSHIM_WITH_BOOT" = "1" ]; then
   git clone --quiet --depth 1 --branch "$KSHIM_REF" "$KSHIM_REPO" "$WORK"
   echo "$KSHIM_REPO @ $KSHIM_REF -> $(git -C "$WORK" rev-parse --short HEAD)" | tee "$OUT/kshim-source.txt"
 
+  # ---- caihong 适配补丁（不 fork 上游）------------------------------------
+  # 上游 build_external_boot.py 会无条件把三个诊断槽（~240 B）写进 boot 头的
+  # cmdline 字段（header[44:1580]）。原厂该字段是空的，ABL 运行时才会在它后面
+  # 拼上一大串（包含 touch_panel0=0:novatek,nf_nt36532、rootwait、ro、init=/init）。
+  # 注入后总长超出 ABL 的缓冲，尾部被截断：实测 /proc/cmdline 丢掉了
+  #   touch_panel0= / rootwait / ro / init=/init / silent_boot.mode
+  # 于是 Oplus Novatek 触摸驱动自检报
+  #   "commandline not match, please update dts" → "probe of spi0.0 failed"
+  # 表现就是安卓能进、但完全无触摸。这里把该语句改成 slots = b''（回到原厂行为）。
+  # 代价：shim 的诊断回填关闭（caihong 上原本也全是失败值 rc=-1/en=0，无损失）。
+  python3 - "$WORK/tools/build_external_boot.py" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+old = ("    slots = ' '.join(k+'='+value for k in "
+       "('kshimreport.kshim_probe','kshimreport.kshim_s0','androidboot.kshim_s1')).encode()")
+new = "    slots = b''  # caihong: 不注入诊断槽，避免撑爆 ABL cmdline 截断 touch_panel0="
+if old not in s:
+    sys.exit('error: 上游 build_external_boot.py 的诊断槽语句变了，patch 未命中')
+open(p, 'w', encoding='utf-8').write(s.replace(old, new, 1))
+print('patched build_external_boot.py: 诊断槽已关闭（保留原厂 cmdline）')
+PY
+  grep -q "caihong: 不注入诊断槽" "$WORK/tools/build_external_boot.py" \
+    || red "诊断槽补丁没落上，不要继续打包"
+
   rm -rf "$RUNNER_TEMP/stock"
   mkdir -p "$RUNNER_TEMP/stock"
   unzip -oq "$KSHIM_STOCK_BOOT_ZIP" -d "$RUNNER_TEMP/stock"
@@ -207,7 +232,9 @@ if hv != 4:
     sys.exit(f'原厂 boot header v{hv}，kShimC 只接受 v4')
 if ram != 0:
     sys.exit(f'ramdisk_count={ram}，kShimC 要求空 ramdisk')
-print('原厂 boot.img: v4、空 ramdisk，可用于打补丁')
+if any(h[44:1580]):
+    sys.exit('原厂 boot 头的 cmdline 字段非空，诊断槽补丁的假设不再成立')
+print('原厂 boot.img: v4、空 ramdisk、空 cmdline，可用于打补丁')
 PY
 
   # 工具链镜像 id 要覆盖到 kShimC 源码树里的 inputs/toolchain.json，
@@ -264,6 +291,17 @@ PY
   test -f "$OUT/boot/boot.img" || red "打包器没输出 boot.img"
   cp "$OUT/boot/boot.img" "$OUT/boot_kshim.img"
   head -c 8 "$OUT/boot_kshim.img" | grep -q "ANDROID!" || red "产出的 boot_kshim.img 头不是 ANDROID!"
+
+  # 关键回归守卫：cmdline 字段必须是空的（原厂行为）。
+  # 非空就说明诊断槽又被塞回去了，设备上会再次截断 touch_panel0= 导致无触摸。
+  python3 - "$OUT/boot_kshim.img" <<'PY'
+import sys
+h = open(sys.argv[1], 'rb').read(1664)
+if any(h[44:1580]):
+    sys.exit('boot_kshim.img 的 cmdline 字段非空：诊断槽没关掉，设备上会再次无触摸')
+print('boot_kshim.img cmdline 字段为空：与原厂一致，ABL 拼接不会截断')
+PY
+
   SZ=$(stat -c%s "$OUT/boot_kshim.img")
   echo "boot_kshim.img = $SZ 字节" | tee "$OUT/boot-size.txt"
   # 打包器强制 final_len == 输入容器长度，所以这里只验「一致」
@@ -284,6 +322,7 @@ say "收尾"
   echo "system_id: $KSHIM_SYSTEM_ID"
   echo "boot_id: $KSHIM_BOOT_ID"
   echo "armada_boot_bytes: $(stat -c%s "$IMG")"
+  echo "diag_slots: disabled（保留原厂 cmdline）"
   echo "built_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
   echo "刷入（P2 完成分区后）："
