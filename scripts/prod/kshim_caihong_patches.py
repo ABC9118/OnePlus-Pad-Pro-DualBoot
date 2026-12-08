@@ -40,16 +40,18 @@ def patch_boot_cmdline(root: Path) -> None:
 
 
 def patch_device_model_ui(root: Path) -> None:
+    # 页脚用 OnePlus Pad Pro · OPD2404（不是 Pad 2 Pro / OPD2413），再接 build 号。
+    # 字符集只有 ASCII + U+00B7，都在字体子集的 Latin-1 范围内，不用重建字体。
     old = (
         '  AtlasText(mAtlasRoot, "OnePlus Pad 2 Pro \\u00b7 OPD2413 \\u00b7 v" '
         "KSHIM_BUILD_VERSION, mAtlasBodyFont,"
     )
     new = (
-        '  AtlasText(mAtlasRoot, "kShimC \\u00b7 v" '
+        '  AtlasText(mAtlasRoot, "OnePlus Pad Pro \\u00b7 OPD2404 \\u00b7 v" '
         "KSHIM_BUILD_VERSION, mAtlasBodyFont,"
     )
     edit(root, "boot/vendor/kshim/src/ui/menu_atlas.h", old, new,
-         "页脚不再写死 Pad 2 Pro / OPD2413")
+         "页脚改为 OnePlus Pad Pro · OPD2404")
 
 
 def patch_board_enum(root: Path) -> None:
