@@ -62,12 +62,22 @@ def patch_board_enum(root: Path) -> None:
          "新增 caihong board 枚举")
 
 
+def patch_soc_enum(root: Path) -> None:
+    old = "    DEVICE_SOC_SM8850,\n};"
+    new = (
+        "    DEVICE_SOC_SM8850,\n"
+        "    DEVICE_SOC_SM8650,\n};"
+    )
+    edit(root, "boot/vendor/kshim/src/include/device_info.h", old, new,
+         "新增 SM8650 枚举（追加在末尾，不动既有取值）")
+
+
 def patch_board_detect(root: Path) -> None:
     src = "boot/vendor/kshim/src/dt/device_info.c"
     edit(root, src,
          "    bool truncated, tb322, tb323, pad2pro, soc8750, soc8850;",
-         "    bool truncated, tb322, tb323, pad2pro, caihong, soc8750, soc8850;",
-         "board 判定增加 caihong 标志位")
+         "    bool truncated, tb322, tb323, pad2pro, caihong, soc8750, soc8850, soc8650;",
+         "board/soc 判定增加 caihong、sm8650 标志位")
 
     anchor = (
         '        pad2pro = list_contains(compatible, compat_len, "qcom,sunp") '
@@ -76,10 +86,12 @@ def patch_board_detect(root: Path) -> None:
     added = (
         anchor + "\n"
         '        caihong = list_contains(compatible, compat_len, "qcom,pineapple") &&\n'
-        '                  model && model[0] && strstr(model, ",caihong") != NULL;'
+        '                  model && model[0] && strstr(model, ",caihong") != NULL;\n'
+        '        soc8650 = list_contains(compatible, compat_len, "qcom,pineapple") ||\n'
+        '                  list_contains(compatible, compat_len, "qcom,sm8650");'
     )
     edit(root, src, anchor, added,
-         "pineapple + model 尾缀 ,caihong 识别为一加平板 Pro")
+         "pineapple + model 尾缀 ,caihong 识别为一加平板 Pro；SoC 认 SM8650")
 
     old = (
         "        if ((unsigned)tb322 + (unsigned)tb323 + (unsigned)pad2pro == 1)\n"
@@ -94,12 +106,27 @@ def patch_board_detect(root: Path) -> None:
     )
     edit(root, src, old, new, "board 结算纳入 caihong（互斥判断）")
 
+    old = (
+        "        if (soc8750 != soc8850)\n"
+        "            info->soc = soc8750 ? DEVICE_SOC_SM8750 : DEVICE_SOC_SM8850;"
+    )
+    new = (
+        "        if ((unsigned)soc8750 + (unsigned)soc8850 + (unsigned)soc8650 == 1)\n"
+        "            info->soc = soc8750 ? DEVICE_SOC_SM8750 :\n"
+        "                        soc8850 ? DEVICE_SOC_SM8850 : DEVICE_SOC_SM8650;"
+    )
+    edit(root, src, old, new, "SoC 结算改为三方互斥")
+
 
 def patch_board_names(root: Path) -> None:
     src = "boot/vendor/kshim/src/core/platform.c"
     old = '             info->board == DEVICE_BOARD_ONEPLUS_PAD2PRO ? "OnePlus Pad 2 Pro (OPD2413)" :\n'
     new = old + '             info->board == DEVICE_BOARD_ONEPLUS_PADPRO_CAIHONG ? "OnePlus Pad Pro (OPD2404)" :\n'
     edit(root, src, old, new, "设备信息页显示正确型号")
+
+    old = '             info->soc == DEVICE_SOC_SM8850 ? "SM8850" :\n'
+    new = old + '             info->soc == DEVICE_SOC_SM8650 ? "SM8650" :\n'
+    edit(root, src, old, new, "设备信息页显示 SM8650")
 
     old = '    if (board == DEVICE_BOARD_ONEPLUS_PAD2PRO) return "OnePlus Pad 2 Pro";\n'
     new = old + '    if (board == DEVICE_BOARD_ONEPLUS_PADPRO_CAIHONG) return "OnePlus Pad Pro";\n'
@@ -156,10 +183,11 @@ def main() -> int:
     patch_boot_cmdline(root)
     patch_device_model_ui(root)
     patch_board_enum(root)
+    patch_soc_enum(root)
     patch_board_detect(root)
     patch_board_names(root)
     patch_tlmm_keys(root)
-    print("全部补丁已落上（6 处）")
+    print("全部补丁已落上（7 处）")
     return 0
 
 
