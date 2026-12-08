@@ -83,6 +83,11 @@ PY
 say "生成载荷树"
 TREE="$RUNNER_TEMP/armada_boot_tree"
 rm -rf "$TREE"
+mkdir -p "$TREE/kshim"
+# 菜单的会话设置存在 /boot/kshim/state.env，规格是 2 slot × 4096 B = 8192 B。
+# 全零内容会被判成「空状态」直接进 READY，写入立即可用；用 dd 而非 truncate，
+# 避免生成稀疏文件被 kshim_ext_state_locate() 判成 INVALID。
+dd if=/dev/zero of="$TREE/kshim/state.env" bs=4096 count=2 status=none
 VER="$TREE/kshim/systems/$KSHIM_SYSTEM_ID/versions/$KSHIM_BOOT_ID"
 mkdir -p "$VER"
 cp out/kernel/Image "$VER/Image"
@@ -174,6 +179,12 @@ PY
 debugfs -R "ls -l /kshim/systems/$KSHIM_SYSTEM_ID/versions/$KSHIM_BOOT_ID" "$IMG" 2>/dev/null \
   | grep -q Image || red "镜像里找不到 Image，mkfs -d 没把载荷写进去"
 
+# state.env 必须真的进了镜像：它是菜单保存设置的前提，缺了就只能用默认值。
+rm -f "$RUNNER_TEMP/state.chk"
+debugfs -R "dump -p /kshim/state.env $RUNNER_TEMP/state.chk" "$IMG" >/dev/null 2>&1 || true
+[ "$(stat -c%s "$RUNNER_TEMP/state.chk" 2>/dev/null || echo 0)" = "8192" ] \
+  || red "镜像里没有 8 KiB 的 /kshim/state.env，菜单设置无法保存"
+
 # ---------------------------------------------------------------------------
 # 5) 可选：打带菜单的 boot.img（实验，需要 caihong 设备适配）
 # ---------------------------------------------------------------------------
@@ -186,11 +197,9 @@ if [ "$KSHIM_WITH_BOOT" = "1" ]; then
   git clone --quiet --depth 1 --branch "$KSHIM_REF" "$KSHIM_REPO" "$WORK"
   echo "$KSHIM_REPO @ $KSHIM_REF -> $(git -C "$WORK" rev-parse --short HEAD)" | tee "$OUT/kshim-source.txt"
 
-  # ---- caihong 适配补丁（不 fork 上游，8 组，全部带命中断言）---------------
-  # 1) 关掉 boot 头诊断槽，保住 ABL 拼出的原厂 cmdline（否则截断 touch_panel0= →
-  #    无触摸）；2) 菜单默认简体中文；3) 页脚 OnePlus Pad Pro · OPD2404；
-  # 4) 新增 caihong board 枚举；5) 新增 SM8650 枚举；6) pineapple + ",caihong" 指纹
-  #    与 SoC 判定；7) 型号/代码显示；8) TLMM 按键支持 SM8650。
+  # ---- caihong 适配补丁（不 fork 上游，逐处带命中断言）------------------------
+  # 内容见 scripts/prod/kshim_caihong_patches.py，落多少处以它的输出为准
+  # （BOOT-INFO 里记录实测值，不写死组数）。
   say "打 caihong 适配补丁"
   python3 "$REPO_ROOT/scripts/prod/kshim_caihong_patches.py" "$WORK" | tee "$OUT/caihong-patches.txt"
   grep -q "全部补丁已落上" "$OUT/caihong-patches.txt" \
@@ -318,9 +327,10 @@ say "收尾"
   echo "system_id: $KSHIM_SYSTEM_ID"
   echo "boot_id: $KSHIM_BOOT_ID"
   echo "armada_boot_bytes: $(stat -c%s "$IMG")"
+  echo "state_env: /kshim/state.env 8192 字节（已内置，菜单可直接保存设置）"
   echo "diag_slots: disabled（保留原厂 cmdline）"
   echo "menu_language: zh-CN 默认（菜单内可切 English）"
-  echo "caihong_patches: 8 组（cmdline / 中文默认 / 页脚 / board / SoC / 指纹 / 型号 / TLMM 按键）"
+  echo "caihong_patches: $(grep -o '（[0-9]* 处）' "$OUT/caihong-patches.txt" 2>/dev/null | tr -d '（）' || echo 未构建)"
   echo "built_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
   echo "刷入（P2 完成分区后）："
