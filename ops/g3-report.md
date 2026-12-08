@@ -1,4 +1,4 @@
-# GNOME g3 报告 2026-12-06T14:01:45Z
+# GNOME g3 报告 2026-12-08T14:38:09Z
 
 ## 环境
 ```
@@ -15,9 +15,9 @@ Filesystem      Size  Used Avail Use% Mounted on
 stage   : g3
 base    : casper/minimal.squashfs
 locale  : casper/minimal.zh.squashfs
-standard: false
+standard: true
 deb_tag : apt-0.20261206.5
-publish : false
+publish : true
 part    : 1900M
 ```
 
@@ -56,7 +56,7 @@ casper squashfs 层数: 21
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   43G  102G  30% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 700043 18829685    4% /
+/dev/root      19529728 700044 18829684    4% /
 ```
 
 ## squashfs 层
@@ -71,43 +71,44 @@ Filesystem       Inodes  IUsed    IFree IUse% Mounted on
 
 ## 底包
 ```
-用时 129s
+用时 125s
 体积 8.4G
 文件数 179966
 ```
 
 ## 叠层 zh
 ```
-用时 2s
-体积 8.5G
-cp 提示行数 63
-cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-gnome-fr-base' with non-directory
-cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-gnome-es' with non-directory
-cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-gnome-pt' with non-directory
-cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/gnome-user-docs-de' with non-directory
-cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-gnome-ru' with non-directory
-cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/gnome-user-docs-it' with non-directory
-cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-pt-base' with non-directory
-cp: cannot overwrite directory '/home/runner/work/_temp/rootfs/./usr/share/doc/language-pack-en' with non-directory
+用时 4s
+体积 8.3G
+whiteout 条目 3343
+cp 提示行数 0
+```
+
+## 叠层 std
+```
+用时 27s
+体积 9.8G
+whiteout 条目 6
+cp 提示行数 0
 ```
 
 ## 解压后
 ```
-rootfs: 8.5G
-文件数: 183907
+rootfs: 9.8G
+文件数: 221745
 Filesystem      Size  Used Avail Use% Mounted on
-/dev/root       145G   51G   94G  36% /
+/dev/root       145G   53G   93G  37% /
 Filesystem       Inodes  IUsed    IFree IUse% Mounted on
-/dev/root      19529728 880654 18649074    5% /
+/dev/root      19529728 921796 18607932    5% /
 ```
 
 ## 清理日志
 ```
-rm /home/chen
-sed -i /^chen:/d etc/passwd
-sed -i /^chen:/d etc/shadow
-sed -i /^chen:/d etc/group
-sed -i /^chen:/d etc/gshadow
+rm /home/nahida
+sed -i /^nahida:/d etc/passwd
+sed -i /^nahida:/d etc/shadow
+sed -i /^nahida:/d etc/group
+sed -i /^nahida:/d etc/gshadow
 rm autologin
 strip AutomaticLogin in gdm3/custom.conf
 rm xdg autostart live 项
@@ -115,9 +116,9 @@ rm ubiquity / casper
 hostname=caihong, machine-id 清空
 resolv.conf 软链保留: ../run/systemd/resolve/stub-resolv.conf
 fstab 覆盖
-useradd chen (uid 1000)
+useradd nahida (uid 1000)
 BAD PASSWORD: The password is shorter than 8 characters
-chpasswd chen:chen
+chpasswd nahida:nahida
 BAD PASSWORD: The password is shorter than 8 characters
 chpasswd root:root
 Created symlink /home/runner/work/_temp/rootfs/etc/systemd/system/default.target → /usr/lib/systemd/system/graphical.target.
@@ -200,37 +201,37 @@ caihong-keyring          install ok installed|0.20261206.5
 caihong-libcamera        install ok installed|0.20261206.5
 caihong-vaapi            install ok installed|0.20261206.5
 caihong-fastrpc          install ok installed|0.20261206.5
-rootfs: 11G
+rootfs: 12G
 ```
 
 ## 安装日志（尾部）
 ```
-Get:3 /tmp/appdebs/code.deb code arm64 1.149.0-1796167586 [260 MB]
-Preconfiguring packages ...
-Fetched 399 kB in 1s (313 kB/s)
-E: Can not write log (Is /dev/pts mounted?) - posix_openpt (2: No such file or directory)
-Selecting previously unselected package google-chrome-stable.
-(Reading database ... 160436 files and directories currently installed.)
-Preparing to unpack /tmp/appdebs/chrome.deb ...
-Unpacking google-chrome-stable (158.0.8127.107-1) ...
-Selecting previously unselected package code.
-Preparing to unpack /tmp/appdebs/code.deb ...
-Unpacking code (1.149.0-1796167586) ...
-Selecting previously unselected package socat.
-Preparing to unpack .../socat_1.8.1.1-1ubuntu0.1_arm64.deb ...
-Unpacking socat (1.8.1.1-1ubuntu0.1) ...
-Setting up code (1.149.0-1796167586) ...
-Setting up google-chrome-stable (158.0.8127.107-1) ...
-update-alternatives: using /usr/bin/google-chrome-stable to provide /usr/bin/x-www-browser (x-www-browser) in auto mode
-update-alternatives: using /usr/bin/google-chrome-stable to provide /usr/bin/gnome-www-browser (gnome-www-browser) in auto mode
-update-alternatives: using /usr/bin/google-chrome-stable to provide /usr/bin/google-chrome (google-chrome) in auto mode
-Setting up socat (1.8.1.1-1ubuntu0.1) ...
-Processing triggers for desktop-file-utils (0.28-1build1) ...
-Processing triggers for gnome-menus (3.38.1-1ubuntu1) ...
-Processing triggers for man-db (2.13.1-1build1) ...
-Processing triggers for shared-mime-info (2.4-5build3) ...
-Chrome / VSCode 安装完成
-(Reading database ... 163870 files and directories currently installed.)
+dpkg: warning: files list file for package 'gnome-user-docs-fr' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-de-base' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-gnome-fr-base' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-gnome-es' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-gnome-it-base' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'gnome-user-docs-pt' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-gnome-de-base' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'gnome-user-docs-es' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-en' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-gnome-es-base' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-it-base' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-fr-base' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'gnome-user-docs-it' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-de' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-ru-base' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'gnome-user-docs-ru' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-it' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-fr' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-ru' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-gnome-en-base' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-es-base' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-gnome-it' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-gnome-de' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-gnome-pt' missing; assuming package has no files currently installed
+dpkg: warning: files list file for package 'language-pack-gnome-ru-base' missing; assuming package has no files currently installed
+(Reading database ... 210773 files and directories currently installed.)
 Removing flash-kernel (3.110ubuntu2.3) ...
 Purging configuration files for flash-kernel (3.110ubuntu2.3) ...
 Processing triggers for dracut (110-11) ...
@@ -243,7 +244,7 @@ Building dependency tree...
 Reading state information...
 Package 'gnome-terminal' is not installed, so not removed
 Solving dependencies...
-0 upgraded, 0 newly installed, 0 to remove and 352 not upgraded.
+0 upgraded, 0 newly installed, 0 to remove and 427 not upgraded.
 gnome-terminal 已移除
 ```
 
@@ -254,11 +255,11 @@ gnome-terminal 已移除
 | gnome-shell 存在 | PASS |
 | gdm3 存在 | PASS |
 | rsync 存在 | PASS |
-| chen 用户 uid 1000 | PASS |
-| chen 在 sudo 组 | PASS |
-| chen 有密码条目 | PASS |
-| chen 密码非空非锁 | PASS |
-| chen 家目录存在 | PASS |
+| nahida 用户 uid 1000 | PASS |
+| nahida 在 sudo 组 | PASS |
+| nahida 有密码条目 | PASS |
+| nahida 密码非空非锁 | PASS |
+| nahida 家目录存在 | PASS |
 | 无 /etc/casper.conf | PASS |
 | machine-id 为 0 字节 | PASS |
 | hostname 为 caihong | PASS |
@@ -292,32 +293,37 @@ gnome-terminal 已移除
 ```
 gnome-shell: -rwxr-xr-x 1 root root 68360 Jul 30 08:18 /home/runner/work/_temp/rootfs/usr/bin/gnome-shell
 gdm3:        -rwxr-xr-x 1 root root 396056 Jun 22 16:05 /home/runner/work/_temp/rootfs/usr/sbin/gdm3
-chen 条目: chen:x:1000:1000::/home/chen:/bin/bash
-shadow 条目: chen:$y$j9T$Ok4dlIy5LmLYjvAgp1L.c.$tQ9/IwUUGfT9AILIOiPtMTD8mXzrjXas/VYwK9zh7B7
-dpkg 包数:   1564
-rootfs 体积: 11G
+nahida 条目: nahida:x:1000:1000::/home/nahida:/bin/bash
+shadow 条目: nahida:$y$j9T$YboHlPiK4Ry7/ohqNOyxS/$uTFoDaeCCc.EV40ZTsS7UhRSb2dNMIBeTDGxq5UhGA3
+dpkg 包数:   1815
+rootfs 体积: 12G
 ```
 
 ## sparse 产物
 ```
-USED  bytes : 11158683648
+USED  bytes : 12536950784
 raw   bytes : 32212254720
 raw   human : 30G
 label       : linux
-sparse      : 11G
-sha256(raw) : 0cfe2b69152a5c4724411e2ea7308a11978f65eb24db941311ee363126842671
-harden 1    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 34 non-RAW chunks (154576 metadata blocks -> CHUNK_RAW), chunks 856 -> 867, size=11092.4 MiB
-harden 2    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 0 non-RAW chunks (0 metadata blocks -> CHUNK_RAW), chunks 867 -> 867, size=11092.4 MiB
+sparse      : 13G
+sha256(raw) : 985d862fd51240b091ecb2d3646481abc55170f0da3951019e2f6a87dfd84b64
+harden 1    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 34 non-RAW chunks (152017 metadata blocks -> CHUNK_RAW), chunks 888 -> 899, size=12397.7 MiB
+harden 2    : Sparse metadata hardening complete: 167447 metadata blocks tracked, split 0 non-RAW chunks (0 metadata blocks -> CHUNK_RAW), chunks 899 -> 899, size=12397.7 MiB
 ```
 
 ## 分卷
 ```
--rw-r--r-- 1 runner runner  372 Dec  6 14:29 SHA256SUMS.gnome
--rw-r--r-- 1 runner runner 1.9G Dec  6 14:28 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
--rw-r--r-- 1 runner runner 1.9G Dec  6 14:29 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
--rw-r--r-- 1 runner runner 942M Dec  6 14:29 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+-rw-r--r-- 1 runner runner  372 Dec  8 15:05 SHA256SUMS.gnome
+-rw-r--r-- 1 runner runner 1.9G Dec  8 15:05 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+-rw-r--r-- 1 runner runner 1.9G Dec  8 15:05 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+-rw-r--r-- 1 runner runner 1.3G Dec  8 15:05 caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
 ---
-cf2a7eacfeb518dfd4452cc84bcc634d272be33a4b6d105b879e541071f28eb3  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
-60e5f6f819916db3af7f18658cda12cb11c5b20afb1da42393237ecc3d05f468  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
-87dd120d614ea3c93887ddefc2a63f445ef805751ab1db2ff4f8f51d982a5615  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+c2270d25f60f078b047e66ef18d0e70805b20b9258c59f8e5995f551bdfa58c7  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-00
+c813e310d11bca3682cbd6abc8c3308efc375919e9d60937d2e8f8bb6eeaadd2  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-01
+937f96b098512c0bf94f62c0bd064e7db20ebd97f7e74180d7d83e5f0a835194  caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-02
+```
+
+## Release
+```
+tag: v0.20261208-2604-gnome-150525
 ```
