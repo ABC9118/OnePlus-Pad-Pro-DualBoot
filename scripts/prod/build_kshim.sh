@@ -33,14 +33,20 @@ red() { printf '::error::%s\n' "$*"; exit 1; }
 # 1) 取内核 artifact（与 02 同源，05 不重编内核）
 # ---------------------------------------------------------------------------
 say "取内核 artifact"
+# 三种取法：显式 run id > 本地已有 artifact（01 合并流水线）> 找最近成功 run
 RID="$KERNEL_RUN_ID"
-if [ -z "$RID" ]; then
+if [ -n "$RID" ]; then
+  echo "kernel run = $RID" | tee "$OUT/kernel-run.txt"
+  gh run download "$RID" --repo "$GITHUB_REPOSITORY" -n caihong-mainline -D out/kernel
+elif [ -f out/kernel/Image ]; then
+  echo "kernel artifact 已就位（01 同 run 上游），跳过下载" | tee "$OUT/kernel-run.txt"
+else
   RID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow mainline-kernel.yml \
     --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+  [ -n "$RID" ] || red "找不到成功的 mainline-kernel run"
+  echo "kernel run = $RID" | tee "$OUT/kernel-run.txt"
+  gh run download "$RID" --repo "$GITHUB_REPOSITORY" -n caihong-mainline -D out/kernel
 fi
-[ -n "$RID" ] || red "找不到成功的 mainline-kernel run"
-echo "kernel run = $RID" | tee "$OUT/kernel-run.txt"
-gh run download "$RID" --repo "$GITHUB_REPOSITORY" -n caihong-mainline -D out/kernel
 test -f out/kernel/Image || red "artifact 里没有 Image"
 test -f out/kernel/sm8650-oneplus-caihong.dtb || red "artifact 里没有 caihong dtb"
 
@@ -216,13 +222,6 @@ if [ "$KSHIM_WITH_BOOT" = "1" ]; then
   grep -q "全部补丁已落上" "$OUT/caihong-patches.txt" \
     || red "caihong 适配补丁没全部落上，不要继续打包"
 
-  # ---- 菜单增强补丁（启动模式徽标 / 大字横幅 / 三段计时）----------------------
-  # 与上一批分开：改的是 UI 与交互语义，锚点不随设备适配漂移。
-  say "打菜单增强补丁"
-  python3 "$REPO_ROOT/scripts/prod/kshim_menu_patches.py" "$WORK" | tee -a "$OUT/caihong-patches.txt"
-  grep -q "菜单增强补丁已落上" "$OUT/caihong-patches.txt" \
-    || red "caihong 菜单增强补丁没全部落上，不要继续打包"
-
   rm -rf "$RUNNER_TEMP/stock"
   mkdir -p "$RUNNER_TEMP/stock"
   unzip -oq "$KSHIM_STOCK_BOOT_ZIP" -d "$RUNNER_TEMP/stock"
@@ -349,7 +348,6 @@ say "收尾"
   echo "diag_slots: disabled（保留原厂 cmdline）"
   echo "menu_language: zh-CN 默认（菜单内可切 English）"
   echo "caihong_patches: $(grep -o '（[0-9]* 处）' "$OUT/caihong-patches.txt" 2>/dev/null | tr -d '（）' || echo 未构建)"
-  echo "menu_patches: 启动模式徽标 + 大字横幅 + 三段计时（A 设定值 / B 120s / C 1s）"
   echo "built_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
   echo "刷入（P2 完成分区后）："
