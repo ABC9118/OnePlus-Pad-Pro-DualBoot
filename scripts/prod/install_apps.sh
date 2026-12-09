@@ -48,6 +48,12 @@ die() { echo "::error::$*"; exit 1; }
 
 apt_in() { $SUDO chroot "$R" $CH $APT "$@" >>"$W/apt.log" 2>&1; }
 
+# 网页上拿不到 Actions 日志时，apt 的真实 E: 行就是唯一线索：失败即落报告
+apt_fail_dump() {
+  [ -s "$W/apt.log" ] || return 0
+  { echo; echo '## apt 失败日志（末尾 30 行）'; echo '```'; tail -30 "$W/apt.log"; echo '```'; } >> "$REPORT" 2>/dev/null || true
+}
+
 # ---------------------------------------------------------------------------
 # 1) 解析选择：SEL 优先，否则按 APPS 展开
 # ---------------------------------------------------------------------------
@@ -82,7 +88,16 @@ EXTRA=""
 [ "$WITH_GDEBI" = "true" ]   && EXTRA="$EXTRA gdebi"
 if [ -n "$EXTRA" ]; then
   say "桌面工具:$EXTRA"
-  apt_in install $EXTRA || die "桌面工具安装失败（$EXTRA）"
+  if ! apt_in install $EXTRA; then
+    apt_fail_dump
+    if [ "${EXT_NONFATAL:-false}" = "true" ]; then
+      rep ""
+      rep "**桌面工具安装失败（$EXTRA），已跳过（EXT_NONFATAL=true）**"
+      say "桌面工具安装失败，已跳过（EXT_NONFATAL=true）"
+    else
+      die "桌面工具安装失败（$EXTRA），apt 报错已写入报告"
+    fi
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -97,7 +112,10 @@ done < "$LOCK"
 
 if [ -n "$APT_PKGS" ]; then
   say "apt 来源:$APT_PKGS"
-  apt_in install $APT_PKGS || die "第三方 apt 包安装失败（$APT_PKGS）"
+  if !   apt_in install $APT_PKGS; then
+    apt_fail_dump
+    die "第三方 apt 包安装失败（$APT_PKGS）"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -169,7 +187,10 @@ if sel_has chrome; then
   say "Chrome 已选 → 不启用兜底浏览器"
 elif [ "$BROWSER_FALLBACK" = "true" ]; then
   say "未选 Chrome → 安装 epiphany-browser 兜底"
-  apt_in install epiphany-browser || die "兜底浏览器 epiphany-browser 安装失败"
+  if ! apt_in install epiphany-browser; then
+    apt_fail_dump
+    die "兜底浏览器 epiphany-browser 安装失败"
+  fi
   rep "浏览器兜底: 未选 Chrome，已装 GNOME Web（epiphany-browser）"
 fi
 
