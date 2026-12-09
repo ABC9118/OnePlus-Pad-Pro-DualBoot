@@ -80,7 +80,8 @@ cleanup() {
     umount -lf "$IMG_MNT" 2>/dev/null || true
     # 兜底：万一有环节把宿主的 /dev/null 改成非常规设备（类型或权限被改），
     # 在这里修回 char 1:3 / 666，否则后续步骤所有 >/dev/null 都会 Permission denied。
-    if [ ! -c /dev/null ] || [ ! -w /dev/null ]; then
+    # 注意：本脚本以 root 跑，-w 对 root 恒真，644 的权限损坏查不出来，必须查权限位。
+    if [ ! -c /dev/null ] || [ "$(stat -c '%a' /dev/null 2>/dev/null)" != "666" ]; then
         rm -f /dev/null
         mknod -m 666 /dev/null c 1 3
     fi
