@@ -160,7 +160,7 @@ printf '%s:%s\\nroot:%s\\n' "$USER_NAME" "$USER_PASS" "$ROOT_PASS" | chroot "\$R
 mkdir -p "\$R/etc/caihong"
 printf '{"switch_page": %s}\\n' "$CC_SWITCH_PAGE" > "\$R/etc/caihong/features.json"
 ROOTFS="\$R" APPS="$APPS" REPORT="$REPORT" SKIP_EXT=true BROWSER_FALLBACK=true \
-  WITH_EXT_MGR=false WITH_GDEBI="${EXT_GDEBI:-true}" APT_LISTS_READY=true \
+  WITH_EXT_MGR=false WITH_GDEBI="${EXT_GDEBI:-true}" EXT_NONFATAL=true APT_LISTS_READY=true \
   bash "$HERE/scripts/prod/install_apps.sh"
 EOS
     bash -n "$HOOK" || die "钩子语法错误"
