@@ -125,7 +125,7 @@ APPS=chrome,onlyoffice  # 按 id，可混写
 
 ### 第二步：划出 `linux` 与 `ARMADA_BOOT` 分区
 
-官方 Recovery 里没有 `parted`/`sgdisk`/`fdisk`，所以分区不在设备上算：在电脑上把新 GPT 算好，`adb push` 进去 `dd` 回主表与备份表。
+分区在设备上做，用 Skyward recovery 自带的 `sgdisk`。官方 Recovery 里没有分区工具，但 Skyward 的 ramdisk 里有 `sgdisk`、`make_f2fs`、`mkfs.ext4`、`mke2fs`、`e2fsck`、`fsck.f2fs`，进 Skyward 之后 `adb shell` 就能直接用。
 
 本机（512 GB）实测布局：
 
@@ -135,9 +135,52 @@ APPS=chrome,onlyoffice  # 按 id，可混写
 | `linux` | 99,372,288 – 123,524,095 | 92.1 GiB |
 | `ARMADA_BOOT` | 123,524,096 – 123,786,234 | 1024 MiB |
 
-完整脚本、CRC 自检与回滚见 [deploy/00_repartition_guide.md](deploy/00_repartition_guide.md)。做完用 `fastboot getvar partition-size:ARMADA_BOOT` 验证，应为 `0x3FFFB000`（1,073,721,344 字节）。
+`-a 1` 是关掉 256 LBA 的自动对齐，这条不能省：一旦让 `sgdisk` 自己挪起点，`userdata` 的起点就不再是红线 3,769,068。
+
+```bash
+# 1) 进 Skyward，必须是 root
+adb reboot recovery
+adb shell id                                   # 必须 uid=0(root)
+
+# 2) 先整表备份，落到电脑上
+adb shell 'sgdisk --backup=/tmp/gpt_backup.bin /dev/block/sda'
+adb pull /tmp/gpt_backup.bin
+
+# 3) 抄下 userdata 的身份，四个字段后面要原样写回
+adb shell 'sgdisk -i 14 /dev/block/sda'
+
+# 4) 改表
+adb shell 'sgdisk -d 14 /dev/block/sda'
+adb shell 'sgdisk -a 1 -n 14:3769068:99372287 \
+  -t 14:1B81E7E6-F50D-419B-A739-2AEEF8DA3335 \
+  -u 14:534AF3B4-59D8-3D50-AEDF-7330B5E7C917 \
+  -c 14:userdata /dev/block/sda'
+adb shell 'sgdisk -a 1 -n 15:99372288:123524095 -t 15:8300 -c 15:linux /dev/block/sda'
+adb shell 'sgdisk -a 1 -n 16:123524096:123786234 -t 16:8300 -c 16:ARMADA_BOOT /dev/block/sda'
+
+# 5) 校验，结论行必须是 No problems found
+adb shell 'sgdisk -v /dev/block/sda'
+```
+
+上面的 type GUID `1B81E7E6-…` 与 unique GUID `534AF3B4-…` 是本机实测值，**换机器必须用第 3 步读出来的值**，写错等于把 `/data` 变成安卓眼里的陌生分区。
+
+改完表还开不了机，这是最容易翻车的一步：`userdata` 与 `metadata` 必须**同批重建**，只格 `userdata` 会稳定卡在 `init_user0_failed`。正确做法是在 Skyward 里走「文件系统修复（fsck / repair）+ 格式化数据分区」，让它按官方顺序先修 `metadata` 的 f2fs 元数据、再格 `userdata`。`dd` 清零 `metadata`、手敲 `make_f2fs`、`fastboot -w` 三条路都试过，全都不行 —— 只抹内容不重建，挂载端就报 `invalid crc_offset: 0`。
+
+验收（安卓能起来之后）：`fastboot getvar partition-size:linux` 应为 `0x17486FB000`，`partition-size:ARMADA_BOOT` 应为 `0x3FFFB000`（1,073,721,344 字节）。
+
+回滚只回分区表、不动文件系统内容：
+
+```bash
+adb push gpt_backup.bin /tmp/gpt_backup.bin
+adb shell 'sgdisk --load-backup=/tmp/gpt_backup.bin /dev/block/sda'
+adb shell 'sgdisk -v /dev/block/sda'
+```
+
+每一步的判据、踩坑表和回滚细节见 [docs/P2-PARTITION.md](docs/P2-PARTITION.md)。早期那套「电脑上算 GPT → `dd` 回主表与备份表」的离线路线留在 [deploy/00_repartition_guide.md](deploy/00_repartition_guide.md)，只作对照，不再推荐。
 
 ### 第三步：刷入并首启
+
+**强烈建议用 fastbootd 刷，别停在 bootloader 的 fastboot 里刷大镜像。** bootloader 报的 `max-download-size` 通常只有几百 MB，`linux` 这种 92 GiB 级的分区要被切成几十上百段来回往返，既慢又容易在中途超时重传；fastbootd 跑在 recovery 内核上，下载缓冲大得多，同样的线和端口下吞吐明显更高，`ARMADA_BOOT`、`boot` 这种小分区顺手一起交给它，不必来回切模式。
 
 rootfs 是 Android sparse 镜像，`fastboot` 要 raw，先转：
 
@@ -145,20 +188,29 @@ rootfs 是 Android sparse 镜像，`fastboot` 要 raw，先转：
 cat caihong-2604-gnome-base-rootfs.ext4.sparse.img.zst.part-* > rootfs.zst
 zstd -d rootfs.zst -o rootfs.sparse.img
 python3 tools/simg2img.py rootfs.sparse.img linux.img   # 或 simg2img
+```
 
+刷之前先看清 bootloader 的下载窗口有多小，再进 fastbootd：
+
+```bash
 adb reboot bootloader
-fastboot reboot fastboot      # 进 fastbootd，大分区写入更稳
+fastboot getvar max-download-size   # bootloader 阶段通常只有几百 MB
+
+fastboot reboot fastboot            # 切到 fastbootd
+fastboot getvar is-userspace        # 期望 yes，确认已经在 fastbootd 里
 fastboot flash ARMADA_BOOT ARMADA_BOOT-<VER>.img
 fastboot flash boot boot_kshim-<VER>.img
-fastboot flash linux linux.img   # 约 30 GiB，USB3 约 15–25 分钟
+fastboot flash linux linux.img      # 92 GiB 级，耗时取决于 USB 速率
 fastboot reboot
 ```
 
-首启 60–90 s 黑屏是正常的（rootfs 首次挂载 + 服务首启）。`linux` 分区会被 `resize2fs` 自动撑满，`df -h /` 一开始看到 30 G 不用慌，等一次重启。
+任何一步报 `Write to device failed` / `timeout`，重跑该条即可（fastboot 是覆盖写，重刷同一分区不会写坏），但不要退回 bootloader 去刷 `linux`。
+
+首启 60–90 s 黑屏是正常的（rootfs 首次挂载 + 服务首启）。`linux` 分区会被 `resize2fs` 自动撑满，首启时 `df -h /` 看到的值可能还小于 92 G，等一次重启就对了。
 
 默认账户 `ubuntu`/`ubuntu`（免密 sudo）、`root`/`root`，主机名 `OnePlus-Pad-Pro`；想换就在 dispatch 表单里填 `user_name` / 密码，构建时直接写进镜像。
 
-**已经能进系统时**，`linux` 分区不必用 fastboot 刷，设备内一条命令即可（流式写入，不落 30 GiB 临时文件）：
+**已经能进系统时**，`linux` 分区不必用 fastboot 刷，设备内一条命令即可（流式写入，不落几十 GiB 临时文件）：
 
 ```bash
 sudo bash ops/flash-rootfs.sh -t <tag>                 # 只刷 rootfs
@@ -188,7 +240,7 @@ adb install CaihongSwitcher-<VER>.apk   # 装进 ColorOS 并授予 Root
 
 ## 救援：Skyward Recovery
 
-设备上还有第三样东西 —— 装在独立 `recovery` 分区里的 Skyward recovery，用于分区、刷写、备份与 `/data` 抢救。源码在 [`ABC9118/skyward`](https://github.com/ABC9118/skyward)（fork 自 `kirklin/skyward`），`linux` 与 `ARMADA_BOOT` 两个分区就是用它划出来的。
+设备上还有第三样东西 —— 装在独立 `recovery` 分区里的 Skyward recovery，用于分区、刷写、备份与 `/data` 抢救。源码在 [`nahida9118/skyward-pad`](https://github.com/nahida9118/skyward-pad)（上游 `kirklin/skyward`），`linux` 与 `ARMADA_BOOT` 两个分区就是在它的 `adb shell` 里用 `sgdisk` 划出来的。
 
 | 能 | 不能 |
 | :--- | :--- |
