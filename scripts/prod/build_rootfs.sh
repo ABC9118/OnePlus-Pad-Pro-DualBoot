@@ -42,11 +42,15 @@ DEB_TAG="${DEB_TAG:-}"
 CC_SWITCH_PAGE="${CC_SWITCH_PAGE:-true}"
 PLATFORM_REPO="${PLATFORM_REPO:-https://github.com/Osilvfe/caihong-linux-rootfs.git}"
 
-mkdir -p "$OUT_DIR"
+W="${RUNNER_TEMP:-/tmp}/rootfs-work"
+mkdir -p "$OUT_DIR" "$W"
 REPORT="$HERE/ops/report-${VARIANT}.md"
 
 say() { printf '\n=== %s ===\n' "$*"; }
 die() { echo "::error::$*"; exit 1; }
+
+# 任何没被显式处理的退出都落一行到报告里：网页上拿不到日志时这是唯一线索
+trap 'rc=$?; printf "\n**中断**：第 %s 行，命令 `%s`，退出码 %s\n" "$LINENO" "$BASH_COMMAND" "$rc" >> "$REPORT" 2>/dev/null || true' ERR
 
 # ---------------------------------------------------------------------------
 # 9 个勾选框 → APPS 字符串（workflow 只传布尔，拼接逻辑只在这里）
