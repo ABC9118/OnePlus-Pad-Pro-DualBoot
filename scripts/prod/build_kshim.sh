@@ -216,6 +216,13 @@ if [ "$KSHIM_WITH_BOOT" = "1" ]; then
   grep -q "全部补丁已落上" "$OUT/caihong-patches.txt" \
     || red "caihong 适配补丁没全部落上，不要继续打包"
 
+  # ---- 菜单增强补丁（启动模式徽标 / 大字横幅 / 三段计时）----------------------
+  # 与上一批分开：改的是 UI 与交互语义，锚点不随设备适配漂移。
+  say "打菜单增强补丁"
+  python3 "$REPO_ROOT/scripts/prod/kshim_menu_patches.py" "$WORK" | tee -a "$OUT/caihong-patches.txt"
+  grep -q "菜单增强补丁已落上" "$OUT/caihong-patches.txt" \
+    || red "caihong 菜单增强补丁没全部落上，不要继续打包"
+
   rm -rf "$RUNNER_TEMP/stock"
   mkdir -p "$RUNNER_TEMP/stock"
   unzip -oq "$KSHIM_STOCK_BOOT_ZIP" -d "$RUNNER_TEMP/stock"
@@ -342,6 +349,7 @@ say "收尾"
   echo "diag_slots: disabled（保留原厂 cmdline）"
   echo "menu_language: zh-CN 默认（菜单内可切 English）"
   echo "caihong_patches: $(grep -o '（[0-9]* 处）' "$OUT/caihong-patches.txt" 2>/dev/null | tr -d '（）' || echo 未构建)"
+  echo "menu_patches: 启动模式徽标 + 大字横幅 + 三段计时（A 设定值 / B 120s / C 1s）"
   echo "built_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
   echo "刷入（P2 完成分区后）："
