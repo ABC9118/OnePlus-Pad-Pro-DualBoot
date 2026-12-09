@@ -55,9 +55,9 @@
 │ KShimC                                        [ 简体中文 ]    │  HeaderH
 │ OnePlus Pad Pro · OPD2404 · v<VER>        按键诊断串（右对齐） │
 ├──────────────────────────────────────────────────────────────┤
-│ ┌──────────────────────────────────────────────────────────┐ │  HeaderH+10
+│ ┌────────────────────────────────────────────────────────┐ │  HeaderH+10
 │ │  2:00 后启动 Ubuntu 26.04                 boot: normal   │ │  高 H*52/1000
-│ └──────────────────────────────────────────────────────────┘ │  圆角 18、2 px 边框
+│ └────────────────────────────────────────────────────────┘ │  圆角 18、2 px 边框
 │  ┌──────────┐  ┌────────────────────────────────────────────┐│  +26 px
 │  │ 侧栏      │  │ 菜单条目                                    ││
 └──────────────────────────────────────────────────────────────┘
@@ -70,7 +70,7 @@
 - **文案复用既有格式化函数**，不新造字符串，原因是字体子集是按 `menu_locale.c` / `menu_text.h` / `menu_atlas.h`
   扫出来的，随手在别处写中文会渲染成空白；
 - 显隐：无倒计时且非特殊模式 → 整框隐藏（不留空框）；特殊模式 → 常显，保证徽标一直在；
-- 刷新粒度：阶段或整秒变化才重写 LVGL 文本，也监听语言 id，切语言立刻重写。
+- 刷新粒度：阶段或整秒变化才重写 LVGL 文本，也监听语言 id（公共 getter `kshim_menu_get_language()`），切语言立刻重写。
 
 B 段文案是 `mm:ss`（`kshim_menu_format_countdown_clock()`），A/C 段仍是 `N 秒后启动`（`kshim_menu_format_countdown()`）。
 
@@ -80,7 +80,7 @@ B 段文案是 `mm:ss`（`kshim_menu_format_countdown_clock()`），A/C 段仍�
 
 1. **条目改名**：`KSHIM_MENU_ROLE_ANDROID` 的名字/描述改走 `KSHIM_TEXT_NAME_ANDROID_RECOVERY` /
    `KSHIM_TEXT_DESC_ANDROID_RECOVERY` → `Recovery / Fastbootd` +「本次不是普通开机：选中即保留本次启动参数，继续进入恢复流程。」
-   这样横幅读作「8 秒后启动 Recovery / Fastbootd」，不会再出现「启动 Android 原厂」这种误导；
+   这样横幅读作「3 秒后启动 Recovery / Fastbootd」，不会再出现「启动 Android 原厂」这种误导；
 2. **默认项重定向**：`platform_select()` 在 `menu_build()` 之前把 `initial` 指到 `ROLE_ANDROID` 那一条。
    否则按平时设的默认（Ubuntu）走，`adb reboot recovery` 会进 Linux，看着像 recovery 坏了；
 3. **A 段压到 3 秒**（`KSHIM_SPECIAL_TIMEOUT_MS`）：用户本来就是要去 recovery，没有必要等满 8 秒；
@@ -89,7 +89,8 @@ B 段文案是 `mm:ss`（`kshim_menu_format_countdown_clock()`），A/C 段仍�
 
 ## 5. 真机验证清单
 
-刷完 05 的包（`caihong-kshim-<VER>` 六件套）后，按这个顺序看：
+刷完 05 的包（当前最新：`caihong-kshim-2026.12.09-r31-b15edac`，六件套）后，按这个顺序看
+（注意：在 §6 第一条修掉之前，普通开机可能也会被当成特殊模式，验证时以徽标实际值为准）：
 
 ```
 adb reboot                                  # 1) 正常开机：徽标 boot: normal（灰），8 秒进默认项
@@ -105,6 +106,10 @@ adb reboot                                  # 3) 特殊模式下 3 秒应自动�
 
 ## 6. 已知限制
 
+- **【待修】陌生 mode 值会被误判成特殊模式**：`is_special()` 目前是「≠normal 即特殊」，
+  真机普通开机出现过 `boot: reboot`，导致菜单被劫持进 Recovery / Fastbootd 流程（3 秒 + 默认项重定向）。
+  修法已定：白名单——tag 含 `recovery` / `fastboot` 才算特殊，其余（`reboot`、空、未知）按普通开机；
+  徽标继续打印原始 tag。见 `docs/TODO.md` 待办 1，等真机取数确认后落补丁；
 - recovery 与 fastbootd 合并显示，无法只显示其中一个；
 - 方框高度与内容区下移量是固定比例，若后续换小屏（短边 < 1080）需要重看比例；
 - `mm:ss` 只在 B 段用；A 段仍显示「8 秒」，C 段仍显示「1 秒」，这是刻意的（短时间读数用秒更直观）。
@@ -115,3 +120,5 @@ adb reboot                                  # 3) 特殊模式下 3 秒应自动�
 |---|---|
 | 2026-12-08 | 模式徽标 + 三段计时首版 |
 | 2026-12-09 | 倒计时收进标题栏下方方框；recovery/fastbootd 合并改名；特殊模式默认项重定向 + 3 秒；B 段改 mm:ss；切语言立即刷新 |
+| 2026-12-09 | 修构建：`platform.c` 误调 static 的 `kshim_menu_active_language()`（gnu2x 隐式声明=错误，run 48208647208 红），改用公共 `kshim_menu_get_language()`；run 48211078994 绿，产物 `caihong-kshim-2026.12.09-r31-b15edac` |
+| 2026-12-09 | 真机发现 reboot 误判（见 §6 第一条），白名单修法待推；r31 四点复验待做 |
