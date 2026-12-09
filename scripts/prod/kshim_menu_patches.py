@@ -151,18 +151,27 @@ def patch_atlas_widgets(root: Path) -> None:
     edit(root, 'boot/vendor/kshim/src/ui/menu_atlas.h',
          'static lv_obj_t *mAtlasStatus;',
          '''static lv_obj_t *mAtlasStatus;
-static lv_obj_t *mAtlasBanner;''',
+static lv_obj_t *mAtlasBanner;
+static lv_obj_t *mAtlasBannerBox;''',
          '新增横幅控件句柄')
 
     edit(root, 'boot/vendor/kshim/src/ui/menu_atlas.h',
          'static lv_obj_t *mAtlasDebug;',
          '''static lv_obj_t *mAtlasDebug;
 
-/* caihong: 大字横幅的写入口，供 lvgl_port.c 的三段计时调用。 */
+/* caihong: 大字横幅的写入口，供 lvgl_port.c 的三段计时调用。
+ * 空串时连方框一起藏起来，免得菜单里留一个空框。 */
 static void AtlasSetBanner(const char *Text)
 {
-  if (mAtlasBanner != NULL)
-    lv_label_set_text(mAtlasBanner, Text != NULL ? Text : "");
+  if (mAtlasBanner == NULL)
+    return;
+  lv_label_set_text(mAtlasBanner, Text != NULL ? Text : "");
+  if (mAtlasBannerBox == NULL)
+    return;
+  if (Text != NULL && Text[0] != '\0')
+    lv_obj_clear_flag(mAtlasBannerBox, LV_OBJ_FLAG_HIDDEN);
+  else
+    lv_obj_add_flag(mAtlasBannerBox, LV_OBJ_FLAG_HIDDEN);
 }''',
          '新增横幅写入函数')
 
@@ -170,7 +179,7 @@ static void AtlasSetBanner(const char *Text)
          '  const int32_t FooterH = H * 46 / 1000;',
          '''  const int32_t FooterH = H * 46 / 1000;
   /* caihong: 标题栏下方留给大字倒计时的横向条带 */
-  const int32_t BannerH = H * 45 / 1000;''',
+  const int32_t BannerH = H * 52 / 1000;''',
          '新增横幅高度常量')
 
     edit(root, 'boot/vendor/kshim/src/ui/menu_atlas.h',
@@ -179,36 +188,43 @@ static void AtlasSetBanner(const char *Text)
          '''  if (mAtlasLang != NULL)
     lv_obj_set_style_text_align(mAtlasLang, LV_TEXT_ALIGN_RIGHT, 0);
 
-  /* caihong: 右上角模式徽标。文字来自 ABL 的 oplusboot.mode，非 normal 用橙色，
-   * 既显示当前为什么被拉起来，也当字段核对用。 */
+  /* caihong: 标题栏下方单独一条方框：左边大字倒计时，右边本次启动模式。
+   * 带边框、有底板，不再压在标题和诊断串那一条上（原来缩在右上角会被诊断串盖掉）。 */
   {
     char ModeBadge[48];
     lv_obj_t *Badge;
+    mAtlasBannerBox = AtlasBox(mAtlasRoot, ContentX, HeaderH + 10, ContentW, BannerH,
+                               ATLAS_PANEL, mWallpaperReady ? LV_OPA_80 : LV_OPA_COVER,
+                               18, ATLAS_BORDER, 2);
+    if (mAtlasBannerBox == NULL) return -1;
     (void)snprintf(ModeBadge, sizeof(ModeBadge), "boot: %s", kshim_boot_mode_tag());
-    Badge = AtlasText(mAtlasRoot, ModeBadge, mAtlasBodyFont,
+    mAtlasBanner = AtlasText(mAtlasBannerBox, "", mAtlasTitleFont, ATLAS_TEXT,
+                             0, 0, ContentW - 460, BannerH);
+    if (mAtlasBanner != NULL)
+      lv_obj_align(mAtlasBanner, LV_ALIGN_LEFT_MID, 28, 0);
+    Badge = AtlasText(mAtlasBannerBox, ModeBadge, mAtlasBodyFont,
                       kshim_boot_mode_is_special() ? ATLAS_WARN : ATLAS_MUTED,
-                      W - Margin - 420, Margin / 2 + 76, 420, 40);
-    if (Badge != NULL)
+                      0, 0, 400, BannerH);
+    if (Badge != NULL) {
+      lv_obj_align(Badge, LV_ALIGN_RIGHT_MID, -28, 0);
       lv_obj_set_style_text_align(Badge, LV_TEXT_ALIGN_RIGHT, 0);
-  }
-
-  /* caihong: 标题栏下方的大字倒计时条带，三段计时共用 */
-  mAtlasBanner = AtlasText(mAtlasRoot, "", mAtlasTitleFont, ATLAS_TEXT,
-                           ContentX, HeaderH + 4, ContentW, BannerH - 8);''',
+    }
+    lv_obj_add_flag(mAtlasBannerBox, LV_OBJ_FLAG_HIDDEN);
+  }''',
          '新增模式徽标与大字横幅')
 
     edit(root, 'boot/vendor/kshim/src/ui/menu_atlas.h',
          '''  mAtlasContent = AtlasBox(mAtlasRoot, ContentX, HeaderH, ContentW,
                            H - HeaderH - FooterH - 20, ATLAS_PANEL,''',
          '''  /* caihong: 内容区整体下移，给大字横幅让位 */
-  mAtlasContent = AtlasBox(mAtlasRoot, ContentX, HeaderH + BannerH, ContentW,
-                           H - HeaderH - FooterH - 20 - BannerH, ATLAS_PANEL,''',
+  mAtlasContent = AtlasBox(mAtlasRoot, ContentX, HeaderH + BannerH + 26, ContentW,
+                           H - HeaderH - FooterH - 46 - BannerH, ATLAS_PANEL,''',
          '内容区下移 BannerH')
 
     edit(root, 'boot/vendor/kshim/src/ui/menu_atlas.h',
          '''  mAtlasSidebar = AtlasBox(mAtlasRoot, Margin, HeaderH, SideW, H - HeaderH - FooterH,''',
-         '''  mAtlasSidebar = AtlasBox(mAtlasRoot, Margin, HeaderH + BannerH, SideW,
-                           H - HeaderH - FooterH - BannerH,''',
+         '''  mAtlasSidebar = AtlasBox(mAtlasRoot, Margin, HeaderH + BannerH + 26, SideW,
+                           H - HeaderH - FooterH - BannerH - 26,''',
          '侧栏同步下移 BannerH')
 
 
