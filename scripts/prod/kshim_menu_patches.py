@@ -238,6 +238,8 @@ def patch_three_stage_timer(root: Path) -> None:
  * 电源键确认系统/模式后进入 C 段，KSHIM_CONFIRM_BOOT_MS 后进入该项。 */
 #define KSHIM_IDLE_BOOT_MS 120000U
 #define KSHIM_CONFIRM_BOOT_MS 1000U
+/* recovery/fastbootd 下用户就是要进这个模式，别让菜单拖 8 秒 */
+#define KSHIM_SPECIAL_TIMEOUT_MS 3000U
 
 static int menu_entry_bootable(const struct menu_page *page, size_t index)
 {
@@ -262,6 +264,7 @@ static int platform_select(uint64_t fdt, const char *const *names,''',
         int last_focus = -2; /* -2 = 还没取过焦点，首帧只记下来，不算用户动过 */
         int banner_kind = -1;
         uint32_t banner_secs = UINT32_MAX;
+        int banner_lang = -1;
         for (;;) {
             menu_frame();''',
          '新增三段计时状态变量')
@@ -379,11 +382,18 @@ static int platform_select(uint64_t fdt, const char *const *names,''',
                     }
                 } else {
                     uint32_t secs = (uint32_t)((left_ms + 999U) / 1000U);
-                    if (kind != banner_kind || secs != banner_secs) {
+                    int lang = (int)kshim_menu_active_language();
+                    /* 语言切了也要重写，否则横幅会停在旧语言直到下一秒 */
+                    if (kind != banner_kind || secs != banner_secs || lang != banner_lang) {
                         char text[192];
                         banner_kind = kind;
                         banner_secs = secs;
-                        (void)kshim_menu_format_countdown(text, sizeof(text), secs, name);
+                        banner_lang = lang;
+                        /* B 段用 2:00 写法；A/C 段仍是 8 秒 / 1 秒 */
+                        if (kind == 1)
+                            (void)kshim_menu_format_countdown_clock(text, sizeof(text), secs, name);
+                        else
+                            (void)kshim_menu_format_countdown(text, sizeof(text), secs, name);
                         kshim_lvgl_set_banner(&Lvgl, text);
                     }
                 }
@@ -449,6 +459,7 @@ def patch_special_mode_default(root: Path) -> None:
          '''    if (!selected) return -1;
     struct menu_selection menu = {.fdt = (const void *)(uintptr_t)fdt,''',
          '''    if (!selected) return -1;
+    /* 超时改在 menu_build 之后按模式压；这里不动 timeout_ms 入参 */
     /* caihong: recovery / fastbootd 下默认项必须是 Android 那一条，否则 8 秒超时
      * 会按平时设的默认（比如 Ubuntu）走掉，用户以为 recovery 坏了。 */
     if (kshim_boot_mode_is_special() && roles != NULL) {
@@ -464,6 +475,51 @@ def patch_special_mode_default(root: Path) -> None:
          '特殊模式把默认项指向 Android 条目')
 
 
+def patch_special_mode_timeout(root: Path) -> None:
+    edit(root, 'boot/vendor/kshim/src/core/platform.c',
+         '    if (settings && !menu.default_ok) menu.timeout = 0;',
+         '''    if (settings && !menu.default_ok) menu.timeout = 0;
+    /* caihong: recovery / fastbootd 下把 A 段从 8 秒压到 3 秒；
+     * 没默认项（timeout 已被置 0）时保持 0，不许自动启动。 */
+    if (menu.timeout != 0 && kshim_boot_mode_is_special())
+        menu.timeout = KSHIM_SPECIAL_TIMEOUT_MS;''',
+         '特殊模式压缩 A 段超时到 3 秒')
+
+
+def patch_banner_clock(root: Path) -> None:
+    edit(root, 'boot/vendor/kshim/src/include/menu_locale.h',
+         'int kshim_menu_format_countdown(char *buffer, size_t capacity, uint32_t seconds, const char *name);',
+         '''int kshim_menu_format_countdown(char *buffer, size_t capacity, uint32_t seconds, const char *name);
+
+/* caihong: 分钟:秒 写法，B 段 120 秒显示成 2:00 比 120 秒好读。 */
+int kshim_menu_format_countdown_clock(char *buffer, size_t capacity, uint32_t seconds, const char *name);''',
+         '声明 mm:ss 倒计时格式化')
+
+    edit(root, 'boot/vendor/kshim/src/core/menu_locale.c',
+         'int kshim_menu_format_countdown(char *buffer, size_t capacity, uint32_t seconds, const char *name)',
+         '''int kshim_menu_format_countdown_clock(char *buffer, size_t capacity,
+                                     uint32_t seconds, const char *name)
+{
+    int has_name = (name != NULL) && (name[0] != '\\0');
+    unsigned mm = (unsigned)(seconds / 60U);
+    unsigned ss = (unsigned)(seconds % 60U);
+
+    if (kshim_menu_active_language() == KSHIM_MENU_LANG_ZH_CN) {
+        if (has_name) {
+            return snprintf(buffer, capacity, "%u:%02u 后启动%s", mm, ss, name);
+        }
+        return snprintf(buffer, capacity, "%u:%02u 后自动启动", mm, ss);
+    }
+    if (has_name) {
+        return snprintf(buffer, capacity, "Booting %s in %u:%02u", name, mm, ss);
+    }
+    return snprintf(buffer, capacity, "Booting in %u:%02u", mm, ss);
+}
+
+int kshim_menu_format_countdown(char *buffer, size_t capacity, uint32_t seconds, const char *name)''',
+         '新增 mm:ss 倒计时格式化')
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         raise SystemExit('用法: kshim_menu_patches.py <kShimC 源码根目录>')
@@ -477,6 +533,8 @@ def main() -> int:
     patch_three_stage_timer(root)
     patch_special_mode_label(root)
     patch_special_mode_default(root)
+    patch_special_mode_timeout(root)
+    patch_banner_clock(root)
     print(f'菜单增强补丁已落上（{EDITS[0]} 处）')
     return 0
 
