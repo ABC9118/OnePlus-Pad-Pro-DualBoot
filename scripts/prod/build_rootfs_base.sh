@@ -470,7 +470,9 @@ EOS
   [ "$EXT_GDEBI" = "true" ]   && chk "gdebi（双击 deb）" "test -f $R/usr/share/applications/gdebi.desktop -a -x $R/usr/bin/gdebi-gtk"
   # 浏览器是硬需求：firefox 被显式排除、26.04 只剩 snap 壳，没勾 Chrome 时由
   # install_apps.sh 装 epiphany-browser 兜底，这里只要求「至少有一个」
-  chk "图形浏览器（chrome 或兜底）" "test -x $R/usr/bin/google-chrome -o -x $R/usr/bin/chromium -o -x $R/usr/bin/epiphany -o -x $R/usr/bin/firefox"
+  # 必须在 chroot 里判断：$R/usr/bin/google-chrome 是绝对软链（→ /etc/alternatives/google-chrome），
+  # 在宿主上 test -x 会因为链接指向宿主根而恒假（02 #1 就是这么误报的）
+  chk "图形浏览器（chrome 或兜底）" "sudo chroot $R env -i PATH=/usr/bin:/bin sh -c 'command -v google-chrome >/dev/null || command -v google-chrome-stable >/dev/null || command -v chromium >/dev/null || command -v epiphany >/dev/null || command -v firefox >/dev/null'"
   chk "功能开关 features.json" "test -s $R/etc/caihong/features.json"
   chk "默认中文 locale"          "grep -q '^LANG=zh_CN.UTF-8' $R/etc/default/locale"
   chk "时区上海"                 "grep -qx Asia/Shanghai $R/etc/timezone"
