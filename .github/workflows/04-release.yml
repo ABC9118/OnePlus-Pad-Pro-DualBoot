@@ -1,49 +1,143 @@
 name: 04-release
 
-# 四条产线之四：把 01(rootfs) + 02(boot) + 03(apk) 的产物汇进同一个 Release。
+# 四条产线之四：把 01(boot/kshim/内核) + 02(rootfs 三变体) + 03(APK) 的产物
+# 汇进同一个 Release。本文件只做「调度 → 汇总 → 校验 → 发版」，构建逻辑全在
+# 各产线的脚本里；各子产线一律不发版（publish/release_tag 留空只出 artifact），
+# 由本文件最后统一建 release —— 中途任何一条挂了都不会留下半个 release。
 #
-# 为什么不在这里自己构建：三条产线各自已经有完整脚本、硬断言和报告，04 只做
-# 「调度 → 汇总 → 校验 → 发版」。各子产线一律 publish=false（只留 artifact），
-# 由本文件最后统一建 release —— 这样中途任何一条挂了都不会留下半个 release，
-# tag 也不会被部分资产占住。
+# boot 组两种模式：
+#   rebuild —— 本 run 转调 01-build-boot.yml 现建（默认）
+#   reuse   —— 不建，从既有 01 成功 run 下载 caihong-boot / caihong-kshim-* artifact
+#              （reuse_run_id 留空 = 取该分支最近一次成功的 01 run）
 #
-# KDE 档：01 的 KDE 是转调 main.yml（24.04 走上游脚本，26.04 走 deb 装配），
-# 默认不跑，用 with_kde 打开。双轨期 KDE 尚未真机验证，所以它不阻塞常规发版，
-# 失败只在 04 的日志里显形，不拦 publish（publish 只等 gnome + boot + apk）。
+# 应用勾选框的 description 与 02-build-rootfs.yml 完全一致（同一段文案两处抄，
+# 改的时候一起改）。
 #
-# permissions 必须给 actions: write —— 01 自己要 actions: write（它用 gh 触发 main.yml），
+# permissions 必须含 actions: write —— 02-build-rootfs.yml 顶层声明了 actions: write，
 # 被调 workflow 的权限不能超过调用方，否则整个 04 在启动时就报 invalid workflow。
 
 on:
   workflow_dispatch:
     inputs:
+      # ---- 标题组 ----
       release_tag:
-        description: 'Release tag（留空=自动 v0.<YYYYMMDD>-full）'
+        description: 'Release tag（留空 = 自动 v0.<YYYYMMDD>-full）'
         type: string
         required: false
         default: ''
-      user_name:
-        description: '普通用户名'
+      release_title:
+        description: 'Release 标题（留空 = Caihong <tag>）'
         type: string
         required: false
-        default: 'ubuntu'
+        default: ''
+      notes_extra:
+        description: '说明正文追加段（写「本次修了什么」，渲染在标题下方）'
+        type: string
+        required: false
+        default: ''
+      # ---- boot 组 ----
+      boot_mode:
+        description: 'boot/kshim 来源：rebuild = 本 run 现建（转调 01）；reuse = 从已有 01 成功 run 下载'
+        type: choice
+        required: false
+        default: 'rebuild'
+        options: ['rebuild', 'reuse']
+      reuse_run_id:
+        description: 'boot_mode=reuse 用的 01 run id（留空 = 该分支最近一次成功的 01 run）'
+        type: string
+        required: false
+        default: ''
+      # ---- rootfs 组（三变体，至少勾一个） ----
+      with_2604_gnome_base:
+        description: '含 2604-gnome-base：ubuntu-base + 官方桌面元包（10min，最稳）'
+        type: boolean
+        required: false
+        default: true
+      with_2604_gnome_iso:
+        description: '含 2604-gnome-iso：拆官方 26.04.1 桌面 ISO（45min，预装应用开关暂未接入）'
+        type: boolean
+        required: false
+        default: false
+      with_2604_kde:
+        description: '含 2604-kde-deb：26.04 + KDE Plasma 6，dpkg 装配（60min，未真机验）'
+        type: boolean
+        required: false
+        default: false
+      # ---- 账号组 ----
+      user_name:
+        description: '普通用户名（uid 1000，自动加入 sudo/video/render/audio/input 等组）'
+        type: string
+        required: false
+        default: 'caihong'
       user_password:
-        description: '普通用户密码（留空=ubuntu）'
+        description: '普通用户密码，留空 = 与用户名相同。⚠ 明文显示在 run 页面，建议用一次性密码'
         type: string
         required: false
         default: ''
       root_password:
-        description: 'root 密码（留空=root）'
+        description: 'root 密码，留空 = root'
         type: string
         required: false
         default: ''
-      with_kde:
-        description: '同时构建 2604 KDE rootfs（未真机验证，默认关）'
+      # ---- 应用组（9 个，与 02 同文案） ----
+      app_ghostty:
+        description: 'Ghostty：GPU 加速终端（apt，约 30 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_micro:
+        description: 'micro：终端文本编辑器，比 vim 好上手（约 12 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_vscode:
+        description: 'VSCode：代码编程 IDE（微软官方 deb，247 MB），装完自带 code 命令'
+        type: boolean
+        required: false
+        default: true
+      app_chrome:
+        description: 'Chrome：浏览器，必装——firefox 已移除且 26.04 的 firefox 是 snap 壳；不勾则由 epiphany 兜底（136 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_onlyoffice:
+        description: 'ONLYOFFICE：本地办公套件，兼容 docx/xlsx/pptx（260 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_flclash:
+        description: 'FlClash：Clash 图形客户端，需自备订阅（36 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_spark_store:
+        description: '星火应用商店：国内 deb 商店，与系统 App Center 并存（82 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_pad_osk:
+        description: 'PAD-OSK：平板屏幕键盘；勾了会停用 caihong-osk 防双弹（1.5 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_clipboard:
+        description: 'Clipboard Indicator：GNOME 剪贴板历史扩展，KDE 变体自动跳过（1.2 MB）'
+        type: boolean
+        required: false
+        default: true
+      # ---- 其他 ----
+      cc_switch_page:
+        description: '控制中心是否带「启动菜单」页（只改开机菜单默认项，不写任何分区）'
+        type: boolean
+        required: false
+        default: true
+      with_apk:
+        description: '同时编 CaihongSwitcher APK 并进 release（默认关）'
         type: boolean
         required: false
         default: false
-      stack_standard:
-        description: 'gnome：叠 minimal.standard.squashfs（完整桌面）'
+      draft:
+        description: '发成草稿 release（上传完自己检查再 publish）'
         type: boolean
         required: false
         default: false
@@ -57,106 +151,192 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  rootfs-gnome:
-    uses: ./.github/workflows/01-build-rootfs.yml
+  rootfs-2604-gnome-base:
+    if: inputs.with_2604_gnome_base
+    uses: ./.github/workflows/02-build-rootfs.yml
     with:
-      target: 2604-gnome
-      stage: g3
-      publish: false
+      variant: '2604-gnome-base'
       user_name: ${{ inputs.user_name }}
       user_password: ${{ inputs.user_password }}
       root_password: ${{ inputs.root_password }}
-      stack_standard: ${{ inputs.stack_standard }}
+      app_ghostty: ${{ inputs.app_ghostty }}
+      app_micro: ${{ inputs.app_micro }}
+      app_vscode: ${{ inputs.app_vscode }}
+      app_chrome: ${{ inputs.app_chrome }}
+      app_onlyoffice: ${{ inputs.app_onlyoffice }}
+      app_flclash: ${{ inputs.app_flclash }}
+      app_spark_store: ${{ inputs.app_spark_store }}
+      app_pad_osk: ${{ inputs.app_pad_osk }}
+      app_clipboard: ${{ inputs.app_clipboard }}
+      cc_switch_page: ${{ inputs.cc_switch_page }}
+      publish: false
 
-  rootfs-kde:
-    if: inputs.with_kde
-    uses: ./.github/workflows/01-build-rootfs.yml
+  rootfs-2604-gnome-iso:
+    if: inputs.with_2604_gnome_iso
+    uses: ./.github/workflows/02-build-rootfs.yml
     with:
-      target: 2604-kde
-      publish: false
+      variant: '2604-gnome-iso'
       user_name: ${{ inputs.user_name }}
       user_password: ${{ inputs.user_password }}
       root_password: ${{ inputs.root_password }}
+      app_ghostty: ${{ inputs.app_ghostty }}
+      app_micro: ${{ inputs.app_micro }}
+      app_vscode: ${{ inputs.app_vscode }}
+      app_chrome: ${{ inputs.app_chrome }}
+      app_onlyoffice: ${{ inputs.app_onlyoffice }}
+      app_flclash: ${{ inputs.app_flclash }}
+      app_spark_store: ${{ inputs.app_spark_store }}
+      app_pad_osk: ${{ inputs.app_pad_osk }}
+      app_clipboard: ${{ inputs.app_clipboard }}
+      cc_switch_page: ${{ inputs.cc_switch_page }}
+      publish: false
+
+  rootfs-2604-kde-deb:
+    if: inputs.with_2604_kde
+    uses: ./.github/workflows/02-build-rootfs.yml
+    with:
+      variant: '2604-kde-deb'
+      user_name: ${{ inputs.user_name }}
+      user_password: ${{ inputs.user_password }}
+      root_password: ${{ inputs.root_password }}
+      app_ghostty: ${{ inputs.app_ghostty }}
+      app_micro: ${{ inputs.app_micro }}
+      app_vscode: ${{ inputs.app_vscode }}
+      app_chrome: ${{ inputs.app_chrome }}
+      app_onlyoffice: ${{ inputs.app_onlyoffice }}
+      app_flclash: ${{ inputs.app_flclash }}
+      app_spark_store: ${{ inputs.app_spark_store }}
+      app_pad_osk: ${{ inputs.app_pad_osk }}
+      app_clipboard: ${{ inputs.app_clipboard }}
+      cc_switch_page: ${{ inputs.cc_switch_page }}
+      publish: false
 
   boot:
-    uses: ./.github/workflows/02-build-boot.yml
+    if: inputs.boot_mode == 'rebuild'
+    uses: ./.github/workflows/01-build-boot.yml
     with:
-      kernel_run_id: ''
-      rootfs_tag: ''
+      kernel_repo: ''
+      kernel_ref: ''
+      localversion: ''
+      build_modules: false
+      with_boot: true
+      publish_boot_tag: ''
+      publish_kshim_tag: ''
 
   apk:
+    if: inputs.with_apk
     uses: ./.github/workflows/03-build-apk.yml
     with:
       release_tag: ''
 
   publish:
-    needs: [rootfs-gnome, rootfs-kde, boot, apk]
+    needs: [rootfs-2604-gnome-base, rootfs-2604-gnome-iso, rootfs-2604-kde-deb, boot, apk]
     if: |
       !cancelled()
-      && needs.rootfs-gnome.result == 'success'
-      && needs.boot.result == 'success'
-      && needs.apk.result == 'success'
+      && (needs.rootfs-2604-gnome-base.result == 'success'
+          || needs.rootfs-2604-gnome-iso.result == 'success'
+          || needs.rootfs-2604-kde-deb.result == 'success')
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
           ref: feat/deb-packaging
           fetch-depth: 1
 
-      - name: 下载 GNOME rootfs
+      - name: 下载 rootfs（gnome-base）
+        if: needs.rootfs-2604-gnome-base.result == 'success'
         uses: actions/download-artifact@v4
         with:
-          name: caihong-rootfs-gnome
-          path: dist/gnome
+          name: caihong-rootfs-2604-gnome-base
+          path: dist/2604-gnome-base
 
-      - name: 下载 boot
+      - name: 下载 rootfs（gnome-iso）
+        if: needs.rootfs-2604-gnome-iso.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: caihong-rootfs-2604-gnome-iso
+          path: dist/2604-gnome-iso
+
+      - name: 下载 rootfs（kde-deb）
+        if: needs.rootfs-2604-kde-deb.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: caihong-rootfs-2604-kde-deb
+          path: dist/2604-kde-deb
+
+      - name: 下载 boot（本 run 现建）
+        if: inputs.boot_mode == 'rebuild' && needs.boot.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: caihong-boot
           path: dist/boot
 
+      - name: 下载 kshim（本 run 现建，名字带版本号用 pattern）
+        if: inputs.boot_mode == 'rebuild' && needs.boot.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: caihong-kshim-*
+          merge-multiple: true
+          path: dist/kshim
+
+      - name: 取 boot/kshim（reuse：从既有 01 成功 run 下载）
+        if: inputs.boot_mode == 'reuse'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RID: ${{ inputs.reuse_run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$RID" ]; then
+            RID="$(gh run list --workflow=01-build-boot.yml --branch "${GITHUB_REF_NAME}" \
+                   --status success --limit 1 --json databaseId --jq '.[0].databaseId // ""')"
+          fi
+          [ -n "$RID" ] || { echo "::error::找不到可复用的 01-build-boot 成功 run（在 reuse_run_id 里显式指定）"; exit 1; }
+          echo "复用 run $RID"
+          KS_NAME="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RID/artifacts" \
+                     --jq '[.artifacts[].name | select(startswith("caihong-kshim-"))][0] // ""')"
+          [ -n "$KS_NAME" ] || { echo "::error::run $RID 没有 caihong-kshim-* artifact"; exit 1; }
+          gh run download "$RID" --name caihong-boot --dir dist/boot
+          gh run download "$RID" --name "$KS_NAME" --dir dist/kshim
+          echo "--- dist/boot ---"; ls -lh dist/boot
+          echo "--- dist/kshim ---"; ls -lh dist/kshim
+
       - name: 下载 APK
+        if: needs.apk.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: CaihongSwitcher-apk
           path: dist/apk
 
-      - name: 下载 KDE rootfs
-        if: needs.rootfs-kde.result == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # KDE 档由 01 转调 main.yml，产物留在 main.yml 那次 run 的 artifact 里，
-          # 不在本 run —— download-artifact@v4 只能看见本 run，所以按 run 列表反查。
-          mkdir -p dist/kde
-          found=0
-          for RID in $(gh run list --workflow=main.yml --branch "$GITHUB_REF_NAME" \
-                 --status success --limit 5 --json databaseId --jq '.[].databaseId'); do
-            NAME="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RID/artifacts" \
-                      --jq '.artifacts[] | select(.name|startswith("caihong-ubuntu")) | select(.name|contains("-kde-")) | .name' | head -1)"
-            [ -n "$NAME" ] || continue
-            echo "从 main.yml run $RID 取 KDE artifact：$NAME"
-            gh run download "$RID" --name "$NAME" --dir dist/kde
-            found=1
-            break
-          done
-          [ "$found" = 1 ] || { echo "::error::main.yml 最近 5 次成功 run 里都没有 KDE rootfs artifact"; exit 1; }
-          # main.yml 的 artifact 内层是 boot/ 与 rootfs/ 两个目录：boot.img 与 dist/boot 的那份
-          # 同名（publish 会报「资产重名」），整个 boot/ 删掉，只留 rootfs 分卷。
-          # 发布脚本自己会跳过 SHA256SUMS*/RELEASE_NOTES.md，不用管。
-          rm -rf dist/kde/boot
-          ls -lh dist/kde
-
       - name: 汇总并发版（调脚本）
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TITLE: ${{ inputs.release_title }}
+          NOTES_EXTRA: ${{ inputs.notes_extra }}
           USER_NAME: ${{ inputs.user_name }}
+          DRAFT: ${{ inputs.draft }}
         run: |
           set -euo pipefail
-          TAG="${{ inputs.release_tag }}"
+          # 断言：至少一个 rootfs 变体产物
+          n=0
+          for v in 2604-kde-deb 2604-gnome-iso 2604-gnome-base; do
+            if [ -d "dist/$v" ] && [ -n "$(ls -A "dist/$v" 2>/dev/null)" ]; then n=$((n+1)); fi
+          done
+          [ "$n" -ge 1 ] || { echo "::error::没有任何 rootfs 变体产物"; exit 1; }
+          # 断言：boot 组必须拿到产物
+          if [ "${{ inputs.boot_mode }}" = "rebuild" ]; then
+            [ "${{ needs.boot.result }}" = "success" ] || { echo "::error::boot 构建失败"; exit 1; }
+          fi
+          [ -n "$(ls -A dist/boot 2>/dev/null)" ] || { echo "::error::dist/boot 为空"; exit 1; }
+          # 断言：勾了 APK 就必须成功
+          if [ "${{ inputs.with_apk }}" = "true" ] && [ "${{ needs.apk.result }}" != "success" ]; then
+            echo "::error::勾了 with_apk 但 APK 构建失败"; exit 1
+          fi
+          TAG="$RELEASE_TAG"
           [ -n "$TAG" ] || TAG="v0.$(date -u +%Y%m%d)-full"
           export RELEASE_TAG="$TAG"
+          [ -n "$RELEASE_TITLE" ] || RELEASE_TITLE="Caihong $TAG"
+          export RELEASE_TITLE
           bash scripts/prod/publish_release.sh
           echo "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
