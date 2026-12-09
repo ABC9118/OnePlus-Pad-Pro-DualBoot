@@ -150,9 +150,9 @@ case "$VARIANT" in
 set -euo pipefail
 R="/var/cache/ubuntu_kde_build"
 # 引擎在 [8/10] 已经 umount 掉 chroot 的 /proc /sys /dev，装应用前再挂回来
-for d in proc sys dev dev/pts; do mount --bind "/$d" "\$R/$d" 2>/dev/null || true; done
+for d in proc sys dev dev/pts; do mount --bind "/\$d" "\$R/\$d" 2>/dev/null || true; done
 cleanup_hook() {
-  for d in dev/pts dev sys proc; do umount -lf "\$R/$d" 2>/dev/null || true; done
+  for d in dev/pts dev sys proc; do umount -lf "\$R/\$d" 2>/dev/null || true; done
 }
 trap cleanup_hook EXIT
 bash "$HERE/scripts/rename_user.sh" "\$R" "$USER_NAME"
