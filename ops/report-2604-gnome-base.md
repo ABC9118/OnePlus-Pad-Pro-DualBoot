@@ -60,15 +60,15 @@ pkgs : 87
 
 ## snap 离线包
 ```
--rw------- 1 root root 4.0K Dec  9 01:48 bare_5.snap
--rw------- 1 root root  62M Dec  9 01:48 core24_2323.snap
--rw------- 1 root root  91M Dec  9 01:48 desktop-security-center_253.snap
--rw------- 1 root root 562M Dec  9 01:48 gnome-46-2404_185.snap
--rw------- 1 root root  92M Dec  9 01:48 gtk-common-themes_1535.snap
--rw------- 1 root root 189M Dec  9 01:48 mesa-2404_1836.snap
--rw------- 1 root root  74M Dec  9 01:48 snap-store_1523.snap
--rw------- 1 root root 448K Dec  9 01:48 snapd-desktop-integration_404.snap
--rw------- 1 root root  28M Dec  9 01:48 snapd_28331.snap
+-rw------- 1 root root 4.0K Dec  9 02:15 bare_5.snap
+-rw------- 1 root root  62M Dec  9 02:15 core24_2323.snap
+-rw------- 1 root root  91M Dec  9 02:15 desktop-security-center_253.snap
+-rw------- 1 root root 562M Dec  9 02:15 gnome-46-2404_185.snap
+-rw------- 1 root root  92M Dec  9 02:15 gtk-common-themes_1535.snap
+-rw------- 1 root root 189M Dec  9 02:15 mesa-2404_1836.snap
+-rw------- 1 root root  74M Dec  9 02:15 snap-store_1523.snap
+-rw------- 1 root root 448K Dec  9 02:15 snapd-desktop-integration_404.snap
+-rw------- 1 root root  28M Dec  9 02:15 snapd_28331.snap
 ```
 
 ## 验收判据
@@ -86,7 +86,7 @@ pkgs : 87
 | caihong-ctl 后端 | PASS |
 | 扩展管理器 | PASS |
 | gdebi（双击 deb） | PASS |
-| 图形浏览器（chrome 或兜底） | **FAIL** |
+| 图形浏览器（chrome 或兜底） | PASS |
 | 功能开关 features.json | PASS |
 | 默认中文 locale | PASS |
 | 时区上海 | PASS |
@@ -123,9 +123,9 @@ packed : 2.6G
 
 ## 产物
 ```
--rw-r--r-- 1 runner runner  270 Dec  9 01:51 SHA256SUMS.base
--rw-r--r-- 1 runner runner 1.9G Dec  9 01:51 caihong-2604-gnome-base-rootfs.ext4.sparse.img.zst.part-00
--rw-r--r-- 1 runner runner 751M Dec  9 01:51 caihong-2604-gnome-base-rootfs.ext4.sparse.img.zst.part-01
+-rw-r--r-- 1 runner runner  270 Dec  9 02:17 SHA256SUMS.base
+-rw-r--r-- 1 runner runner 1.9G Dec  9 02:17 caihong-2604-gnome-base-rootfs.ext4.sparse.img.zst.part-00
+-rw-r--r-- 1 runner runner 751M Dec  9 02:17 caihong-2604-gnome-base-rootfs.ext4.sparse.img.zst.part-01
 ```
 
 ## 应用面校验
