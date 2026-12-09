@@ -26,14 +26,20 @@ mkdir -p "$OUT_KERNEL" "$OUT_BOOT"
 # ---------------------------------------------------------------------------
 # 1) 取内核 artifact
 # ---------------------------------------------------------------------------
+# 三种取法：显式 run id > 本地已有 artifact（01 合并流水线的 download-artifact）> 找最近成功 run
 RID="$KERNEL_RUN_ID"
-if [ -z "$RID" ]; then
+if [ -n "$RID" ]; then
+  echo "kernel run = $RID" | tee kernel-run.txt
+  gh run download "$RID" --repo "$GITHUB_REPOSITORY" -n caihong-mainline -D "$OUT_KERNEL"
+elif [ -f "$OUT_KERNEL/Image" ]; then
+  echo "kernel artifact 已就位（01 同 run 上游），跳过下载" | tee kernel-run.txt
+else
   RID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow mainline-kernel.yml \
     --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+  test -n "$RID" || { echo '::error::找不到成功的 mainline-kernel run'; exit 1; }
+  echo "kernel run = $RID" | tee kernel-run.txt
+  gh run download "$RID" --repo "$GITHUB_REPOSITORY" -n caihong-mainline -D "$OUT_KERNEL"
 fi
-test -n "$RID" || { echo '::error::找不到成功的 mainline-kernel run'; exit 1; }
-echo "kernel run = $RID" | tee kernel-run.txt
-gh run download "$RID" --repo "$GITHUB_REPOSITORY" -n caihong-mainline -D "$OUT_KERNEL"
 ls -lh "$OUT_KERNEL"
 test -f "$OUT_KERNEL/Image" || { echo '::error::artifact 里没有 Image'; exit 1; }
 test -f "$OUT_KERNEL/sm8650-oneplus-caihong.dtb" || { echo '::error::artifact 里没有 caihong dtb'; exit 1; }
