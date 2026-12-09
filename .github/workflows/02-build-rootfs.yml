@@ -1,0 +1,296 @@
+name: 02-build-rootfs
+
+# 四条产线之二：出 rootfs。一次构建一个变体。
+#
+#   2604-gnome-base  ubuntu-base + ubuntu-desktop 元包（10 min，最稳）
+#   2604-kde-deb     26.04 + KDE Plasma 6，dpkg 装配（60-70 min，真机未验）
+#   2604-gnome-iso   拆官方 26.04.1 桌面 ISO（45 min；预装应用开关暂未接入）
+#
+# 24.04 KDE 上游 legacy 路线已停维护，不再提供。
+#
+# 逻辑全在 scripts/prod/build_rootfs.sh（分发）与三个实现脚本里，
+# 本文件只做参数、依赖和产物上传。产物统一命名：
+#   caihong-<variant>-rootfs.ext4.sparse.img[.zst.part-NN]
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: '构建哪个版本：2604-gnome-base（10min，最稳）/ 2604-kde-deb（60min，未真机验）/ 2604-gnome-iso（45min，预装应用开关暂未接入）'
+        type: choice
+        required: true
+        default: '2604-gnome-base'
+        options: ['2604-gnome-base', '2604-kde-deb', '2604-gnome-iso']
+      series:
+        description: '发行版 codename（26.04.x = resolute）'
+        type: string
+        required: false
+        default: 'resolute'
+      release:
+        description: '版本号（决定底包与 manifest 地址）'
+        type: string
+        required: false
+        default: '26.04.1'
+      user_name:
+        description: '普通用户名（uid 1000，自动加入 sudo/video/render/audio/input 等组）'
+        type: string
+        required: false
+        default: 'caihong'
+      user_password:
+        description: '普通用户密码，留空 = 与用户名相同。⚠ 明文显示在 run 页面，建议用一次性密码'
+        type: string
+        required: false
+        default: ''
+      root_password:
+        description: 'root 密码，留空 = root'
+        type: string
+        required: false
+        default: ''
+      app_ghostty:
+        description: 'Ghostty：GPU 加速终端（apt，约 30 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_micro:
+        description: 'micro：终端文本编辑器，比 vim 好上手（约 12 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_vscode:
+        description: 'VSCode：代码编程 IDE（微软官方 deb，247 MB），装完自带 code 命令'
+        type: boolean
+        required: false
+        default: true
+      app_chrome:
+        description: 'Chrome：浏览器，必装——firefox 已移除且 26.04 的 firefox 是 snap 壳；不勾则由 epiphany 兜底（136 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_onlyoffice:
+        description: 'ONLYOFFICE：本地办公套件，兼容 docx/xlsx/pptx（260 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_flclash:
+        description: 'FlClash：Clash 图形客户端，需自备订阅（36 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_spark_store:
+        description: '星火应用商店：国内 deb 商店，与系统 App Center 并存（82 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_pad_osk:
+        description: 'PAD-OSK：平板屏幕键盘；勾了会停用 caihong-osk 防双弹（1.5 MB）'
+        type: boolean
+        required: false
+        default: true
+      app_clipboard:
+        description: 'Clipboard Indicator：GNOME 剪贴板历史扩展，KDE 变体自动跳过（1.2 MB）'
+        type: boolean
+        required: false
+        default: true
+      extra_ext_mgr:
+        description: '装「扩展管理器」（gnome-shell-extension-manager），用来开关 GNOME 扩展'
+        type: boolean
+        required: false
+        default: true
+      extra_gdebi:
+        description: '装 gdebi：文件管理器里双击 .deb 直接安装'
+        type: boolean
+        required: false
+        default: true
+      deb_tag:
+        description: 'caihong-debs 的 Release tag（留空 = 最新 apt-*），决定驱动与控制中心版本'
+        type: string
+        required: false
+        default: ''
+      trim_docs:
+        description: '裁 /usr/share/doc 与 man（省 350-500 MiB）'
+        type: boolean
+        required: false
+        default: true
+      trim_locales:
+        description: '只留中英 locale（省 250-350 MiB）'
+        type: boolean
+        required: false
+        default: true
+      trim_firmware:
+        description: '只留高通/Adreno 固件（省 260-400 MiB）'
+        type: boolean
+        required: false
+        default: true
+      cc_switch_page:
+        description: '控制中心是否带「启动菜单」页（只改开机菜单默认项，不写任何分区）'
+        type: boolean
+        required: false
+        default: true
+      stack_standard:
+        description: '仅 gnome-iso：额外叠 minimal.standard.squashfs 拿完整桌面（+488 MiB 压缩）'
+        type: boolean
+        required: false
+        default: false
+      iso_url:
+        description: '仅 gnome-iso：换一个 ISO 直链（留空用 cdimage 26.04.1 默认）'
+        type: string
+        required: false
+        default: ''
+      publish:
+        description: '构建完直接建 Release（一般留 false，统一走 04-release）'
+        type: boolean
+        required: false
+        default: false
+
+  workflow_call:
+    inputs:
+      variant: {type: string, required: true, default: '2604-gnome-base'}
+      series: {type: string, required: false, default: 'resolute'}
+      release: {type: string, required: false, default: '26.04.1'}
+      user_name: {type: string, required: false, default: 'caihong'}
+      user_password: {type: string, required: false, default: ''}
+      root_password: {type: string, required: false, default: ''}
+      app_ghostty: {type: boolean, required: false, default: true}
+      app_micro: {type: boolean, required: false, default: true}
+      app_vscode: {type: boolean, required: false, default: true}
+      app_chrome: {type: boolean, required: false, default: true}
+      app_onlyoffice: {type: boolean, required: false, default: true}
+      app_flclash: {type: boolean, required: false, default: true}
+      app_spark_store: {type: boolean, required: false, default: true}
+      app_pad_osk: {type: boolean, required: false, default: true}
+      app_clipboard: {type: boolean, required: false, default: true}
+      extra_ext_mgr: {type: boolean, required: false, default: true}
+      extra_gdebi: {type: boolean, required: false, default: true}
+      deb_tag: {type: string, required: false, default: ''}
+      trim_docs: {type: boolean, required: false, default: true}
+      trim_locales: {type: boolean, required: false, default: true}
+      trim_firmware: {type: boolean, required: false, default: true}
+      cc_switch_page: {type: boolean, required: false, default: true}
+      stack_standard: {type: boolean, required: false, default: false}
+      iso_url: {type: string, required: false, default: ''}
+      publish: {type: boolean, required: false, default: false}
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: 02-build-rootfs-${{ inputs.variant }}
+  cancel-in-progress: false
+
+env:
+  OUT_DIR: /tmp/gh-runner/out
+
+jobs:
+  build:
+    name: ${{ inputs.variant }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/deb-packaging
+          fetch-depth: 0
+
+      - name: 前置断言
+        run: |
+          set -e
+          for f in scripts/prod/build_rootfs.sh scripts/prod/install_apps.sh \
+                   scripts/prod/thirdparty.lock scripts/prod/extra-pkgs.txt \
+                   config/rootfs-base.conf; do
+            test -f "$f" || { echo "::error::缺 $f"; exit 1; }
+          done
+          for s in scripts/prod/build_rootfs.sh scripts/prod/install_apps.sh \
+                   scripts/prod/build_rootfs_base.sh scripts/p26/build_rootfs.sh; do
+            [ -f "$s" ] && bash -n "$s"
+          done
+          variant="${{ inputs.variant }}"
+          case "$variant" in
+            2604-gnome-base) test -f scripts/prod/build_rootfs_base.sh ;;
+            2604-gnome-iso)  test -f scripts/prod/build_rootfs_gnome.sh ;;
+            2604-kde-deb)    test -f scripts/p26/build_rootfs.sh; test -f scripts/pack_rootfs.sh ;;
+            *) echo "::error::未知 variant: $variant"; exit 1 ;;
+          esac
+
+      - name: 依赖
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            zstd e2fsprogs android-sdk-libsparse-utils dpkg-dev rsync curl xz-utils \
+            debootstrap squashfs-tools util-linux kmod file
+          df -h / | tail -1
+
+      - name: 构建 rootfs
+        env:
+          VARIANT: ${{ inputs.variant }}
+          SERIES: ${{ inputs.series }}
+          RELEASE: ${{ inputs.release }}
+          USER_NAME: ${{ inputs.user_name }}
+          USER_PASS: ${{ inputs.user_password }}
+          ROOT_PASS: ${{ inputs.root_password }}
+          APP_GHOSTTY: ${{ inputs.app_ghostty }}
+          APP_MICRO: ${{ inputs.app_micro }}
+          APP_VSCODE: ${{ inputs.app_vscode }}
+          APP_CHROME: ${{ inputs.app_chrome }}
+          APP_ONLYOFFICE: ${{ inputs.app_onlyoffice }}
+          APP_FLCLASH: ${{ inputs.app_flclash }}
+          APP_SPARK_STORE: ${{ inputs.app_spark_store }}
+          APP_PAD_OSK: ${{ inputs.app_pad_osk }}
+          APP_CLIPBOARD: ${{ inputs.app_clipboard }}
+          EXT_EXT_MGR: ${{ inputs.extra_ext_mgr }}
+          EXT_GDEBI: ${{ inputs.extra_gdebi }}
+          DEB_TAG: ${{ inputs.deb_tag }}
+          TRIM_DOCS: ${{ inputs.trim_docs }}
+          TRIM_LOCALES: ${{ inputs.trim_locales }}
+          TRIM_FIRMWARE: ${{ inputs.trim_firmware }}
+          CC_SWITCH_PAGE: ${{ inputs.cc_switch_page }}
+          STACK_STANDARD: ${{ inputs.stack_standard }}
+          ISO_URL: ${{ inputs.iso_url }}
+          PUBLISH: ${{ inputs.publish }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OUT_DIR: /tmp/gh-runner/out
+        run: |
+          mkdir -p "$OUT_DIR"
+          if [ -z "$USER_PASS" ]; then export USER_PASS="$USER_NAME"; fi
+          if [ -z "$ROOT_PASS" ]; then export ROOT_PASS="root"; fi
+          bash scripts/prod/build_rootfs.sh
+
+      - name: 应用面校验（仅 gnome-base）
+        if: always() && inputs.variant == '2604-gnome-base'
+        env:
+          REPORT: ${{ github.workspace }}/ops/report-2604-gnome-base.md
+        run: |
+          R="${RUNNER_TEMP}/rootfs-base/rootfs"
+          if [ -d "$R" ]; then
+            bash scripts/prod/verify_apps.sh "$R" "${{ inputs.release }}"
+          else
+            echo "rootfs 不存在，跳过"
+          fi
+
+      - name: 产物清单
+        if: always()
+        run: |
+          echo '## 产物'
+          ls -lh "$OUT_DIR" 2>/dev/null || echo '（无产物）'
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: caihong-rootfs-${{ inputs.variant }}
+          path: /tmp/gh-runner/out/*
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: 报告入仓
+        if: always()
+        run: |
+          git config user.name "caihong-bot"
+          git config user.email "bot@users.noreply.github.com"
+          f="ops/report-${{ inputs.variant }}.md"
+          [ -s "$f" ] || exit 0
+          git add "$f"
+          git diff --cached --quiet && exit 0
+          git commit -m "rootfs(${{ inputs.variant }}): 报告 $(date -u +%FT%TZ)"
+          git pull --rebase --autostash || true
+          git push || true
