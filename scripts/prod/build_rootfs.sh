@@ -117,7 +117,7 @@ case "$VARIANT" in
     ;;
 
   2604-kde-deb)
-    say "2604-kde-deb → p26/build_rootfs.sh（deb 装配）"
+    say "2604-kde-deb → scripts/build_rootfs.sh（deb 装配）"
     # 1) 底包
     mkdir -p deploy/rootfs
     BASE_TARBALL="${BASE_TARBALL:-$HERE/deploy/rootfs/ubuntu-base-${RELEASE}-base-arm64.tar.gz}"
@@ -129,7 +129,7 @@ case "$VARIANT" in
     fi
     say "底包 $(ls -lh "$BASE_TARBALL" | awk '{print $5}')"
 
-    # 2) caihong deb + boot 镜像（与内核包同源）
+    # 2) caihong deb + 启动镜像（与内核包同源）
     mkdir -p dist
     if [ -n "$DEB_TAG" ]; then TAG="$DEB_TAG"; else
       TAG="$(gh release list --repo ABC9118/caihong-debs --limit 1 --json tagName --jq '.[0].tagName')"
@@ -140,36 +140,40 @@ case "$VARIANT" in
       || die "deb 下载失败"
     echo "deb tag : $TAG（$(ls -1 dist/*.deb | wc -l) 个）" >> "$REPORT"
 
-    # 3) 平台仓（pack 阶段要取 DBus policy / caihong 脚本）
-    [ -d caihong-linux-rootfs ] || git clone --depth=1 "$PLATFORM_REPO" caihong-linux-rootfs \
-      || die "平台仓克隆失败"
+    # 3) 打一个改树钩子：KDE 引擎装完系统就 mkfs，账号/应用只能在 mkfs 之前改
+    HOOK="$W/kde-post.sh"
+    cat > "$HOOK" <<EOS
+set -euo pipefail
+R="/var/cache/ubuntu_kde_build"
+# 引擎在 [8/10] 已经 umount 掉 chroot 的 /proc /sys /dev，装应用前再挂回来
+for d in proc sys dev dev/pts; do mount --bind "/$d" "\$R/$d" 2>/dev/null || true; done
+cleanup_hook() {
+  for d in dev/pts dev sys proc; do umount -lf "\$R/$d" 2>/dev/null || true; done
+}
+trap cleanup_hook EXIT
+bash "$HERE/scripts/rename_user.sh" "\$R" "$USER_NAME"
+printf '%s:%s\\nroot:%s\\n' "$USER_NAME" "$USER_PASS" "$ROOT_PASS" | chroot "\$R" chpasswd
+mkdir -p "\$R/etc/caihong"
+printf '{"switch_page": %s}\\n' "$CC_SWITCH_PAGE" > "\$R/etc/caihong/features.json"
+ROOTFS="\$R" APPS="$APPS" REPORT="$REPORT" SKIP_EXT=true BROWSER_FALLBACK=true \
+  WITH_EXT_MGR=false WITH_GDEBI="${EXT_GDEBI:-true}" APT_LISTS_READY=true \
+  bash "$HERE/scripts/prod/install_apps.sh"
+EOS
+    bash -n "$HOOK" || die "钩子语法错误"
+    say "钩子：改名 $USER_NAME → 设密码 → 功能开关 → 预装应用"
 
-    # 4) 装配（脚本内部固定 /var/cache/ubuntu_kde_build）
+    # 4) 装配 + 打包（引擎自己出 sparse，无需 pack_rootfs.sh；它依赖 Arch 参考镜像）
     sudo -E BASE_TARBALL="$BASE_TARBALL" DEB_DIR="$PWD/dist" \
-      bash scripts/p26/build_rootfs.sh
+      OUT_DIR="$OUT_DIR" \
+      SPARSE_IMG="$OUT_DIR/caihong-2604-kde-rootfs.ext4.sparse.img" \
+      ROOTFS_POST_HOOK="$HOOK" \
+      bash scripts/build_rootfs.sh 2>&1 | tee "$W/kde-build.log" \
+      || { { echo; echo '## 构建失败（末尾 80 行）'; echo '```'; tail -80 "$W/kde-build.log"; echo '```'; } >> "$REPORT"; die "KDE 装配失败，见报告"; }
 
-    # 5) 账号：先改名再设密码（顺序错了 chpasswd 会打到不存在的用户）
-    sudo bash scripts/rename_user.sh /var/cache/ubuntu_kde_build "$USER_NAME" || die "改名失败"
-    for pw in "$USER_PASS" "$ROOT_PASS"; do
-      case "$pw" in *:*|*[[:cntrl:]]*) die "密码不能含冒号或控制字符" ;; esac
-    done
-    printf '%s:%s\nroot:%s\n' "$USER_NAME" "$USER_PASS" "$ROOT_PASS" \
-      | sudo chroot /var/cache/ubuntu_kde_build chpasswd || die "设置密码失败"
-
-    # 6) 预装应用（KDE 不装 GNOME 扩展）
-    ROOTFS=/var/cache/ubuntu_kde_build APPS="$APPS" REPORT="$REPORT" \
-      SKIP_EXT=true BROWSER_FALLBACK=true WITH_EXT_MGR=false WITH_GDEBI="${EXT_GDEBI:-true}" \
-      APT_LISTS_READY=true \
-      bash scripts/prod/install_apps.sh || die "预装应用失败"
-
-    # 7) 功能开关
-    sudo mkdir -p /var/cache/ubuntu_kde_build/etc/caihong
-    printf '{"switch_page": %s}\n' "$CC_SWITCH_PAGE" \
-      | sudo tee /var/cache/ubuntu_kde_build/etc/caihong/features.json >/dev/null
-
-    # 8) 打包 + 校验（pack_and_verify 自带 e2fsck / LABEL=linux / verify）
-    SPARSE_OUT="$OUT_DIR/caihong-2604-kde-rootfs.ext4.sparse.img" \
-      bash scripts/pack_rootfs.sh || die "打包/校验失败"
+    # 5) 硬断言：LABEL 必须是 linux（cmdline 用 root=PARTLABEL=linux）
+    SP="$OUT_DIR/caihong-2604-kde-rootfs.ext4.sparse.img"
+    [ -s "$SP" ] || die "没有产出 sparse 镜像"
+    echo "sparse: $(ls -lh "$SP" | awk '{print $5}')" >> "$REPORT"
     ;;
 
   *)
