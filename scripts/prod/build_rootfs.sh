@@ -159,8 +159,8 @@ cleanup_hook() {
 }
 trap cleanup_hook EXIT
 # 引擎在 [3/10]/[7/10] 把 resolv.conf 换成指向 /run/systemd/resolve 的软链（给成品镜像用），
-# 而 [8/10] 又 rm -rf $ROOTFS/run/*，软链到钩子这步已是死链——DNS 全挂
-# （#8 实锤：Temporary failure resolving 'ports.ubuntu.com'）。这里重新落回真文件。
+# 而 [8/10] 会清空 rootfs 的 /run，软链到钩子这步已是死链——DNS 全挂
+# （#8 实锤：Temporary failure resolving ports.ubuntu.com）。这里重新落回真文件。
 rm -f "\$R/etc/resolv.conf"
 cat /etc/resolv.conf > "\$R/etc/resolv.conf"
 bash "$HERE/scripts/rename_user.sh" "\$R" "$USER_NAME"
