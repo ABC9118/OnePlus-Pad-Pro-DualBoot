@@ -19,6 +19,7 @@ on:
       root_password: {description: 'root 密码（留空=root）', type: string, required: false, default: ''}
       publish:       {description: '是否建 Release', type: boolean, required: false, default: false}
       install_snaps: {description: '打包 App Center 等 snap（首启离线安装）', type: boolean, required: false, default: true}
+      apps:          {description: '预装应用：all / none / 分组 dev,office,net,store,input / 应用名（chrome,onlyoffice…）', type: string, required: false, default: 'all'}
       trim_docs:     {description: '裁文档/man（省 350-500 MiB）', type: boolean, required: false, default: true}
       trim_locales:  {description: '裁非中英 locale（省 250-350 MiB）', type: boolean, required: false, default: true}
       trim_firmware: {description: '裁非高通固件（省 260-400 MiB）', type: boolean, required: false, default: true}
@@ -59,6 +60,7 @@ jobs:
           USER_PASS: ${{ inputs.user_password }}
           ROOT_PASS: ${{ inputs.root_password }}
           INSTALL_SNAPS: ${{ inputs.install_snaps }}
+          APPS: ${{ inputs.apps }}
           TRIM_DOCS: ${{ inputs.trim_docs }}
           TRIM_LOCALES: ${{ inputs.trim_locales }}
           TRIM_FIRMWARE: ${{ inputs.trim_firmware }}
