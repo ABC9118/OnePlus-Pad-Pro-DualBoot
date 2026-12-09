@@ -285,6 +285,8 @@ jobs:
       - name: 报告入仓
         if: always()
         run: |
+          sudo chown -R "$(id -u):$(id -g)" ops/ 2>/dev/null || true
+          ls -l /dev/null
           git config user.name "caihong-bot"
           git config user.email "bot@users.noreply.github.com"
           f="ops/report-${{ inputs.variant }}.md"
