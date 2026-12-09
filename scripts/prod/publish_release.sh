@@ -4,6 +4,9 @@
 #
 # 调用方（04-release.yml）负责把各 artifact 下载到 dist/<kind>/，其余全在这里：
 #   1. 平坦化到 out/，同名即报错（两个桌面产出同名卷 = 分不清谁是谁）
+#      同时把对外卷名里的 ubuntu 商标去掉（caihong-ubuntu26-* → caihong-2604-*）
+#   1b. 把 LICENSE / NOTICE / THIRD-PARTY-NOTICES.md / SOURCES.md 一并放进资产
+#      （二进制分发时 GPL 要求随附许可与源码获取声明）
 #   2. rootfs 大文件统一处理：sparse 原图 → zstd 压缩；单文件 >1800M → .part-NN 分卷
 #      （GitHub Release 单文件 2 GiB 硬限，1800M 留了余量）
 #   3. 出 SHA256SUMS.release
@@ -35,6 +38,16 @@ LIMIT_BYTES=$((1900 * 1024 * 1024))
 
 die() { echo "::error::$*" >&2; exit 1; }
 
+# 对外卷名去商标：内部变体名（2604-kde-deb 等）与构建脚本里的默认名一律不动，
+# 只在发布这一步换成不带 Canonical 商标的名字。改这里不影响任何构建产物与断言。
+public_name() {
+  case "$1" in
+    caihong-ubuntu26-*) echo "caihong-2604-${1#caihong-ubuntu26-}" ;;
+    caihong-ubuntu24-*) echo "caihong-2404-${1#caihong-ubuntu24-}" ;;
+    *) echo "$1" ;;
+  esac
+}
+
 [ -d "$DIST" ] || die "没有产物目录 $DIST"
 [ -f "$TEMPLATE" ] || die "缺说明模板 $TEMPLATE"
 command -v zstd    >/dev/null || die "缺 zstd"
@@ -43,7 +56,7 @@ command -v python3 >/dev/null || die "缺 python3"
 # ---- 1) 平坦化 + 查重 ------------------------------------------------
 rm -rf "$OUT"; mkdir -p "$OUT"
 while IFS= read -r -d '' f; do
-  b="$(basename "$f")"
+  b="$(public_name "$(basename "$f")")"
   case "$b" in
     SHA256SUMS*|RELEASE_NOTES.md|BOOT-INFO.txt) continue ;;  # 工件自带的同名文件不进 release
   esac
@@ -53,6 +66,16 @@ while IFS= read -r -d '' f; do
   cp "$f" "$OUT/$b"
 done < <(find "$DIST" -type f -print0)
 [ -n "$(ls -A "$OUT")" ] || die "$OUT 里没有资产"
+
+# ---- 1b) 许可与源码声明：随二进制一起分发 -----------------------------
+# 只拷仓库根目录的这几份；缺失不报错（本地试跑时可以没有）。
+for n in LICENSE NOTICE THIRD-PARTY-NOTICES.md SOURCES.md; do
+  if [ -f "$n" ]; then
+    cp "$n" "$OUT/$n"
+  else
+    echo "::warning::缺 $n，本次 release 不附该文件"
+  fi
+done
 
 # ---- 2) rootfs 大文件：先压 zstd，再切 1800M 分卷 --------------------
 shopt -s nullglob
@@ -116,6 +139,10 @@ add("caihong-*-rootfs*.part-*", "rootfs 切片（zstd 压缩 + Android sparse）
 add("caihong-*-rootfs*.zst",   "rootfs 镜像（zstd 压缩 + Android sparse，未分卷）")
 add("CaihongSwitcher-*.apk",       "开机菜单遥控器（改默认项/语言/倒计时）")
 add("CaihongSwitcher-*.apk.sha256", "APK 校验文件")
+add("THIRD-PARTY-NOTICES.md",  "第三方组件许可清单")
+add("SOURCES.md",              "对应源码获取（GPL/AGPL 义务）")
+add("NOTICE",                  "来源与致谢")
+add("LICENSE",                 "本仓库许可（GPL-3.0）")
 for name in sorted(os.listdir(out)):
     if name in covered or name in ("RELEASE_NOTES.md", "SHA256SUMS.release"):
         continue
