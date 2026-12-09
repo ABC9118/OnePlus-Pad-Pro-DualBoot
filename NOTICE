@@ -1,0 +1,44 @@
+# 来源与致谢
+
+## 一、Fork 血统
+
+本仓库 fork 自 [`SuJiuOvO/OnePlus-Pad-Pro-DualBoot`](https://github.com/SuJiuOvO/OnePlus-Pad-Pro-DualBoot)（下称「上游」）。
+
+上游已有的代码、脚本与文档，其著作权归上游作者所有。本仓库沿用并保持这些归属，不对继承部分主张权利。
+
+## 二、本仓库的修改
+
+自 fork 之后，本仓库在 `feat/deb-packaging` 分支上对上游内容做了大量修改（截至 2026-12，领先上游 475 个提交）。主要范围：
+
+- **构建体系**：把多条一次性 workflow 收敛为四条产线 —— 01 启动链、02 rootfs、03 APK、04 发布汇总
+- **rootfs 装配**：新增 dpkg 装配引擎与 26.04 的三个变体（`2604-kde-deb` / `2604-gnome-iso` / `2604-gnome-base`），24.04 线冻结在 `scripts/legacy/`
+- **启动链路**：改为 kShimC 外置启动分区（`ARMADA_BOOT`），Linux 内核、DTB、initramfs 不再放进 `boot.img`
+- **切换逻辑**：APK 与控制中心的「换系统」改为只改启动菜单默认项，不再刷分区
+- **新增工具**：`tools/simg2img.py`、`ops/flash-rootfs.sh`、构建期应用勾选（`scripts/prod/thirdparty.lock`）
+
+上述由本仓库新增或修改的部分，以 GPL-3.0 发布，全文见 [LICENSE](LICENSE)。
+
+## 三、修改日期
+
+最近一次结构性修改：2026-12-09。
+
+## 四、第三方组件与上游项目
+
+逐条清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，二进制对应的源码获取方式见 [SOURCES.md](SOURCES.md)。
+
+主要上游项目：
+
+| 项目 | 用途 | 许可 |
+| :--- | :--- | :--- |
+| [`Osilvfe/linux`](https://github.com/Osilvfe/linux)（`caihong-v7.3`） | 主线内核与平台适配基线 | GPL-2.0 |
+| [`Osilvfe/caihong-linux-rootfs`](https://github.com/Osilvfe/caihong-linux-rootfs) | 平台适配参考实现 | 见该项目 |
+| [`ZEGEIZI/kShimC-oneplus-pad2-pro`](https://github.com/ZEGEIZI/kShimC-oneplus-pad2-pro) | kShimC 启动菜单基座 | GPL-2.0 |
+| [`kirklin/skyward`](https://github.com/kirklin/skyward) | Skyward recovery | GPL-3.0 |
+| [`Caleb Connolly / qbootctl`](https://github.com/msm8916-mainline/qbootctl) | UFS 槽位与 GPT 操作 | GPL-3.0 |
+
+## 五、商标声明
+
+- **Ubuntu** 是 Canonical Ltd. 的注册商标。本项目的 rootfs 基于 Ubuntu 官方软件包构建，属于修改版，**不是 Canonical 官方发行版**，与 Canonical 无隶属关系，也不代表其认可。
+- **Linux** 是 Linus Torvalds 的注册商标。本项目的内核由主线源码加本仓库补丁构建。
+- **OnePlus / 一加**、**ColorOS**、**Qualcomm / 骁龙** 等为其各自权利人的商标。本项目与上述公司均无隶属关系。
+- 项目名称 **Caihong**（彩虹）为本项目自有名称。
