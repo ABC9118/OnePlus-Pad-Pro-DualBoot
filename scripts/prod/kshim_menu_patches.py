@@ -159,8 +159,7 @@ static lv_obj_t *mAtlasBannerBox;''',
          'static lv_obj_t *mAtlasDebug;',
          '''static lv_obj_t *mAtlasDebug;
 
-/* caihong: 大字横幅的写入口，供 lvgl_port.c 的三段计时调用。
- * 空串时连方框一起藏起来，免得菜单里留一个空框。 */
+/* caihong: 大字横幅的写入口，供 lvgl_port.c 的三段计时调用。 */
 static void AtlasSetBanner(const char *Text)
 {
   if (mAtlasBanner == NULL)
@@ -168,7 +167,8 @@ static void AtlasSetBanner(const char *Text)
   lv_label_set_text(mAtlasBanner, Text != NULL ? Text : "");
   if (mAtlasBannerBox == NULL)
     return;
-  if (Text != NULL && Text[0] != '\0')
+  /* 有倒计时才需要框；recovery/fastbootd 下框里还要显示模式徽标，所以留着 */
+  if ((Text != NULL && Text[0] != '\\0') || kshim_boot_mode_is_special())
     lv_obj_clear_flag(mAtlasBannerBox, LV_OBJ_FLAG_HIDDEN);
   else
     lv_obj_add_flag(mAtlasBannerBox, LV_OBJ_FLAG_HIDDEN);
@@ -209,7 +209,9 @@ static void AtlasSetBanner(const char *Text)
       lv_obj_align(Badge, LV_ALIGN_RIGHT_MID, -28, 0);
       lv_obj_set_style_text_align(Badge, LV_TEXT_ALIGN_RIGHT, 0);
     }
-    lv_obj_add_flag(mAtlasBannerBox, LV_OBJ_FLAG_HIDDEN);
+    /* 普通开机且暂时没有倒计时就先藏起来；特殊模式先留着，徽标要可见 */
+    if (!kshim_boot_mode_is_special())
+      lv_obj_add_flag(mAtlasBannerBox, LV_OBJ_FLAG_HIDDEN);
   }''',
          '新增模式徽标与大字横幅')
 
@@ -390,6 +392,78 @@ static int platform_select(uint64_t fdt, const char *const *names,''',
          '每帧刷新大字横幅（整秒粒度）')
 
 
+def patch_special_mode_label(root: Path) -> None:
+    # recovery / fastbootd 同样落在 Android 这一条上：名字和描述要跟着模式改，
+    # 否则菜单写「Android 原厂」、横幅写「N 秒后启动 Android 原厂」，会让人以为会正常开机。
+    edit(root, 'boot/vendor/kshim/src/include/menu_locale.h',
+         'const char *kshim_menu_role_description(kshim_menu_role_t role, const char *fallback);',
+         '''const char *kshim_menu_role_description(kshim_menu_role_t role, const char *fallback);
+
+/* caihong: 本次启动是不是 recovery/fastbootd（来自 main.c 的 oplusboot.mode 解析）。
+ * 声明放在这里，避免 menu_locale.c 为了一个函数去拖 LVGL 头文件。 */
+int kshim_boot_mode_is_special(void);''',
+         'menu_locale 侧声明模式判定')
+
+    edit(root, 'boot/vendor/kshim/src/include/menu_locale.h',
+         '    KSHIM_TEXT_NAME_ANDROID,',
+         '''    KSHIM_TEXT_NAME_ANDROID,
+    KSHIM_TEXT_NAME_ANDROID_RECOVERY,
+    KSHIM_TEXT_DESC_ANDROID_RECOVERY,''',
+         '新增恢复流程用的条目文案 id')
+
+    edit(root, 'boot/vendor/kshim/src/core/menu_locale.c',
+         '        [KSHIM_TEXT_NAME_ANDROID]     = "Android 原厂",',
+         '''        [KSHIM_TEXT_NAME_ANDROID]     = "Android 原厂",
+        [KSHIM_TEXT_NAME_ANDROID_RECOVERY] = "Recovery / Fastbootd",
+        [KSHIM_TEXT_DESC_ANDROID_RECOVERY] = "本次不是普通开机：选中即保留本次启动参数，继续进入恢复流程。",''',
+         '中文：恢复流程条目名字与描述')
+
+    edit(root, 'boot/vendor/kshim/src/core/menu_locale.c',
+         '        [KSHIM_TEXT_NAME_ANDROID]     = "Stock Android",',
+         '''        [KSHIM_TEXT_NAME_ANDROID]     = "Stock Android",
+        [KSHIM_TEXT_NAME_ANDROID_RECOVERY] = "Recovery / Fastbootd",
+        [KSHIM_TEXT_DESC_ANDROID_RECOVERY] = "Not a normal boot: keep these boot parameters and continue into recovery.",''',
+         '英文：恢复流程条目名字与描述')
+
+    edit(root, 'boot/vendor/kshim/src/core/menu_locale.c',
+         '    id = kshim_menu_role_name_table[role];',
+         '''    /* caihong: recovery / fastbootd 走的就是 Android 这一条，名字要跟着改 */
+    if (role == KSHIM_MENU_ROLE_ANDROID && kshim_boot_mode_is_special()) {
+        return kshim_menu_text(KSHIM_TEXT_NAME_ANDROID_RECOVERY);
+    }
+    id = kshim_menu_role_name_table[role];''',
+         '名字按模式分流')
+
+    edit(root, 'boot/vendor/kshim/src/core/menu_locale.c',
+         '    id = kshim_menu_role_desc_table[role];',
+         '''    /* caihong: 同上，描述也换成恢复流程的说法 */
+    if (role == KSHIM_MENU_ROLE_ANDROID && kshim_boot_mode_is_special()) {
+        return kshim_menu_text(KSHIM_TEXT_DESC_ANDROID_RECOVERY);
+    }
+    id = kshim_menu_role_desc_table[role];''',
+         '描述按模式分流')
+
+
+def patch_special_mode_default(root: Path) -> None:
+    edit(root, 'boot/vendor/kshim/src/core/platform.c',
+         '''    if (!selected) return -1;
+    struct menu_selection menu = {.fdt = (const void *)(uintptr_t)fdt,''',
+         '''    if (!selected) return -1;
+    /* caihong: recovery / fastbootd 下默认项必须是 Android 那一条，否则 8 秒超时
+     * 会按平时设的默认（比如 Ubuntu）走掉，用户以为 recovery 坏了。 */
+    if (kshim_boot_mode_is_special() && roles != NULL) {
+        size_t index;
+        for (index = 0; index < count; index++) {
+            if (roles[index] == KSHIM_MENU_ROLE_ANDROID) {
+                initial = index;
+                break;
+            }
+        }
+    }
+    struct menu_selection menu = {.fdt = (const void *)(uintptr_t)fdt,''',
+         '特殊模式把默认项指向 Android 条目')
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         raise SystemExit('用法: kshim_menu_patches.py <kShimC 源码根目录>')
@@ -401,6 +475,8 @@ def main() -> int:
     patch_ui_api(root)
     patch_atlas_widgets(root)
     patch_three_stage_timer(root)
+    patch_special_mode_label(root)
+    patch_special_mode_default(root)
     print(f'菜单增强补丁已落上（{EDITS[0]} 处）')
     return 0
 
