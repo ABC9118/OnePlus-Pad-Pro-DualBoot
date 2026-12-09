@@ -1,15 +1,30 @@
-# 第三方应用清单 —— 每行四个字段，制表符分隔
-#   name <TAB> kind <TAB> 值 <TAB> sha256（未知写 -）
-#   kind=apt 时第三字段是包名，随 ubuntu-desktop 一次解析安装
-#   kind=deb 时第三字段是直链，构建时下载并校验（sha 为 - 则跳过校验但记入报告）
+# 第三方预装应用清单 —— 每行六个字段，制表符分隔
+#   name <TAB> group <TAB> kind <TAB> value <TAB> sha256 <TAB> check
 #
-# 锁版本的意义：这四个 "latest" 地址会漂，今天和三个月后构建出的不是同一个镜像。
+#   name   应用 id，构建时用 APPS 选择（写 id 或写 group 都行）
+#   group  分类：dev / office / net / store / input
+#   kind   apt 随 apt 从发行版仓取；deb 直链下载后安装；ext GNOME Shell 扩展
+#   value  apt=包名；deb/ext=直链
+#   check  dpkg:<包名> 或 file:<rootfs 内绝对路径>，验收时逐条断言
+#
+# 锁版本的意义：latest 地址会漂，今天和三个月后构建出的不是同一个镜像。
 # 拿到新版本后把下面的 URL 和 sha256 一起改掉即可。
-ghostty	apt	ghostty	-
-micro	apt	micro	-
-vscode	deb	https://update.code.visualstudio.com/latest/linux-deb-arm64/stable	-
-chrome	deb	https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb	-
-onlyoffice	deb	https://download.onlyoffice.com/install/desktop/editors/linux/onlyoffice-desktopeditors_arm64.deb	-
-flclash	deb	https://github.com/concord-net/FlClash/releases/download/v0.9.5/FlClash-0.9.5-linux-arm64.deb	-
-spark-store	deb	https://gitee.com/spark-store-project/spark-store/releases/download/5.3.6/spark-store_5.3.6_arm64.deb	-
-pad-osk	deb	https://raw.githubusercontent.com/HOSHINO61/ubuntu-pad-keyboard/master/dist/pad-osk_1.1.2_all.deb	-
+#
+# 构建时用 APPS 选装：
+#   all（默认）/ none / 分组 dev,office / 单个应用 chrome,onlyoffice —— 逗号分隔，可混写
+#
+# 分类（9 个应用）：
+#   dev     终端与开发    ghostty、micro、vscode
+#   office  办公文档      onlyoffice
+#   net     网络          chrome、flclash
+#   store   应用商店      spark-store
+#   input   输入与桌面    pad-osk、clipboard-indicator
+ghostty	dev	apt	ghostty	-	dpkg:ghostty
+micro	dev	apt	micro	-	dpkg:micro
+vscode	dev	deb	https://update.code.visualstudio.com/latest/linux-deb-arm64/stable	-	dpkg:code
+chrome	net	deb	https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb	-	dpkg:google-chrome-stable
+onlyoffice	office	deb	https://download.onlyoffice.com/install/desktop/editors/linux/onlyoffice-desktopeditors_arm64.deb	-	dpkg:onlyoffice-desktopeditors
+flclash	net	deb	https://github.com/concord-net/FlClash/releases/download/v0.9.5/FlClash-0.9.5-linux-arm64.deb	-	dpkg:flclash
+spark-store	store	deb	https://gitee.com/spark-store-project/spark-store/releases/download/5.3.6/spark-store_5.3.6_arm64.deb	-	dpkg:spark-store
+pad-osk	input	deb	https://raw.githubusercontent.com/HOSHINO61/ubuntu-pad-keyboard/master/dist/pad-osk_1.1.2_all.deb	-	dpkg:pad-osk
+clipboard-indicator	input	ext	https://codeload.github.com/Tudmotu/gnome-shell-extension-clipboard-indicator/tar.gz/refs/heads/master	-	file:/usr/share/gnome-shell/extensions/clipboard-indicator@tudmotu.com/metadata.json

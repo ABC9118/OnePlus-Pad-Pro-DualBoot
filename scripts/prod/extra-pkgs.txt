@@ -1,0 +1,102 @@
+# ---------------------------------------------------------------------------
+# 官方 ISO 有、ubuntu-desktop 元包不带的包 —— 逐条显式列出，随 apt 一次装完。
+#
+# 依据：base-26041-gnome-162043 实装 1633 包 vs 官方 desktop manifest 1802 条，
+#       真实缺口 258；这里补 77 个，剩下 173 个的豁免口径在 verify_apps.sh 的 SKIP。
+#
+# 维护：换发行版时若某个包被合并/改名，apt 会在第 3 段报错并指名，改这里一行即可。
+# 语法：# 开头为注释，空行忽略，其余每行一个包名。
+# ---------------------------------------------------------------------------
+
+# --- 归档 / 磁盘 / 存储（20）
+#     file-roller 是双击压缩包的默认处理程序，且硬依赖 bzip2
+#     gparted 是双系统分区的图形工具；其余是它和桌面的存储栈配套
+file-roller
+bzip2
+gparted
+gparted-common
+cpio
+ed
+gawk
+xfsprogs
+btrfs-progs
+jfsutils
+mdadm
+lvm2
+dmeventd
+thin-provisioning-tools
+cryptsetup
+cryptsetup-bin
+libdevmapper-event1.02.1
+liblvm2cmd2.03
+libparted-fs-resize0t64
+libaio1t64
+
+# --- 系统工具 / 网络诊断（47）
+#     nano 缺失等于终端里没有编辑器；command-not-found 缺失则打错命令没有提示
+nano
+info
+install-info
+manpages
+manpages-dev
+command-not-found
+python3-commandnotfound
+lshw
+hdparm
+rsync
+strace
+sysstat
+tcpdump
+mtr-tiny
+telnet
+inetutils-telnet
+tnftp
+ftp
+time
+numactl
+keyutils
+uuid-runtime
+devio
+rpcsvc-proto
+ieee-data
+ufw
+iptables
+nftables
+libip4tc2
+libip6tc2
+powermgmt-base
+hwdata
+pnp.ids
+pinentry-curses
+python3-netaddr
+python3-gdbm
+python3.14-gdbm
+friendly-recovery
+plymouth-theme-ubuntu-text
+user-setup
+localechooser-data
+ubuntu-standard
+ubuntu-kernel-accessories
+protection-domain-mapper
+libqrtr1
+cifs-utils
+iputils-tracepath
+
+# --- C++ / GTK 绑定（6）
+#     gparted、file-roller 等 GTKmm 程序运行需要；libclang/libllvm 三件刻意不装
+libatkmm-1.6-1v5
+libcairomm-1.0-1v5
+libglibmm-2.4-1t64
+libgtkmm-3.0-1t64
+libpangomm-1.4-1v5
+libsigc++-2.0-0v5
+
+# --- 中文界面（3）
+#     LibreOffice 与 GNOME 帮助的中文包，缺了就是英文界面
+libreoffice-l10n-zh-cn
+libreoffice-help-zh-cn
+gnome-user-docs-zh-hans
+
+# --- 相机 V4L2 兼容层（1）
+#     44 KB，给只认 /dev/video 的老程序用
+libcamera-v4l2

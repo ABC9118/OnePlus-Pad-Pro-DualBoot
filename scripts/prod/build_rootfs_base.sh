@@ -8,7 +8,8 @@
 #
 # 设计约束（可维护性）：
 #   - 脚本里不出现任何发行版版本号；SERIES / RELEASE 由 workflow 传参
-#   - 不维护完整包清单，应用面交给 ubuntu-desktop 元包
+#   - 应用面 = ubuntu-desktop 元包 + scripts/prod/extra-pkgs.txt（ISO 差额，逐条可查）
+#   - 第三方预装应用 = scripts/prod/thirdparty.lock，构建时用 APPS 选择装哪些
 #   - 发行版特有的包名（libcamera0.x 之类）用正则匹配
 # ---------------------------------------------------------------------------
 set -euo pipefail
@@ -27,6 +28,8 @@ USER_NAME="${USER_NAME:-caihong}"
 USER_PASS="${USER_PASS:-caihong}"
 ROOT_PASS="${ROOT_PASS:-root}"
 INSTALL_SNAPS="${INSTALL_SNAPS:-true}"
+# 预装应用选择：all（默认）/ none / 组名 dev,office / 应用名 chrome,onlyoffice
+APPS="${APPS:-all}"
 
 W="${RUNNER_TEMP:-/tmp}/rootfs-base"
 R="$W/rootfs"
@@ -34,6 +37,31 @@ OUT_DIR="${OUT_DIR:-$W/out}"
 REPORT="${REPORT:-$HERE/ops/g3-report-base.md}"
 BASE_URL=$(printf "$BASE_URL_TMPL" "$RELEASE" "$RELEASE")
 MANIFEST_URL=$(printf "$MANIFEST_URL_TMPL" "$RELEASE" "$RELEASE")
+
+# 应用面差额清单（ISO 有、元包不带）与第三方应用清单
+EXTRA_LIST="$HERE/scripts/prod/extra-pkgs.txt"
+[ -s "$EXTRA_LIST" ] || { echo "::error::缺差额包清单: $EXTRA_LIST"; exit 1; }
+EXTRA_PKGS=$(grep -vE '^[[:space:]]*(#|$)' "$EXTRA_LIST" | tr '\n' ' ')
+LOCK="$HERE/scripts/prod/thirdparty.lock"
+
+# APPS -> SEL（应用 id 的空格分隔串），组名在这里展开成 id
+SEL=""
+sel_has() { case " $SEL " in *" $1 "*) return 0 ;; esac; return 1; }
+sel_add() { sel_has "$1" || SEL="$SEL $1"; }
+apps_of() { awk -F'\t' -v t="$1" '!/^#/ && NF>=6 && ($1==t || $2==t) {print $1}' "$LOCK"; }
+if [ "$APPS" = "all" ]; then
+  for a in $(awk -F'\t' '!/^#/ && NF>=6 {print $1}' "$LOCK"); do sel_add "$a"; done
+elif [ -z "$APPS" ] || [ "$APPS" = "none" ]; then
+  :
+else
+  for tok in $(printf '%s' "$APPS" | tr ',' ' '); do
+    names=$(apps_of "$tok")
+    [ -n "$names" ] || { echo "::error::APPS 里有未知的应用或分组: $tok（合法值见 scripts/prod/thirdparty.lock）"; exit 1; }
+    for a in $names; do sel_add "$a"; done
+  done
+fi
+SEL=$(printf '%s' "$SEL" | tr -s ' ')
+SEL="${SEL# }"
 
 CH="env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=dumb DEBIAN_FRONTEND=noninteractive"
 APT="apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o Acquire::Languages=none -o Acquire::Retries=3"
@@ -64,6 +92,18 @@ rep "stage     : $STAGE"
 rep "deb tag   : ${DEB_TAG:-<latest>}"
 rep "snaps     : $INSTALL_SNAPS"
 rep "trim      : docs=$TRIM_DOCS locales=$TRIM_LOCALES firmware=$TRIM_FIRMWARE"
+rep "应用面    : ubuntu-desktop + $(echo $EXTRA_PKGS | wc -w) 个 ISO 差额包（scripts/prod/extra-pkgs.txt）"
+rep "预装应用  : APPS=$APPS → ${SEL:-<无>}"
+endh
+
+hdr "预装应用清单（9 个，分类见 thirdparty.lock）"
+rep "| 分类 | 应用 | 本次 |"
+rep "| --- | --- | --- |"
+while IFS=$'\t' read -r _n _g _k _v _s _c; do
+  case "$_n" in ''|'#'*) continue ;; esac
+  if sel_has "$_n"; then _st="装"; else _st="跳过"; fi
+  rep "| $_g | $_n | $_st |"
+done < "$LOCK"
 endh
 
 # ---------------------------------------------------------------------------
@@ -124,6 +164,16 @@ EOF
   sudo chroot "$R" $CH $APT install $DESKTOP_META \
       $(for p in $EXCLUDE_PKGS; do printf '%s- ' "$p"; done) >>"$W/apt.log" 2>&1 \
     || { echo '::error::桌面安装失败'; tail -40 "$W/apt.log"; exit 1; }
+
+  # ISO 差额包：ubuntu-desktop 元包带不到的那批（file-roller/nano/gparted…）
+  # 单独一次解析，装挂了日志里能直接看到是哪个包
+  sudo chroot "$R" $CH $APT install --install-recommends $EXTRA_PKGS >>"$W/apt.log" 2>&1 \
+    || { echo '::error::ISO 差额包安装失败'
+         tail -40 "$W/apt.log"
+         { echo; echo '## ISO 差额包安装失败'; echo '```'; tail -60 "$W/apt.log"; echo '```'; } >> "$REPORT"
+         exit 1; }
+  say "补装 ISO 差额 $(echo $EXTRA_PKGS | wc -w) 个"
+
   for p in $PURGE_PKGS; do
     sudo chroot "$R" $CH $APT purge "$p" >>"$W/apt.log" 2>&1 || true
   done
@@ -240,50 +290,82 @@ PYJSON
 # 7) 第三方应用
 # ---------------------------------------------------------------------------
 ( set -uo pipefail
-  say "[7/12] 装第三方应用"
-  LOCK="$HERE/scripts/prod/thirdparty.lock"
-  APT_PKGS=$(awk -F'\t' '!/^#/ && $2=="apt"{print $3}' "$LOCK" | tr '\n' ' ')
+  say "[7/12] 装第三方应用（APPS=$APPS）"
+  : > "$W/third-list.txt"
+  TD="$W/third"; rm -rf "$TD"; mkdir -p "$TD"
+
+  # 先按选择下载/收集：apt 包留给 apt 解析，deb 落盘并校验
+  APT_PKGS=""
+  while IFS=$'\t' read -r name group kind value sha check; do
+    case "$name" in ''|'#'*) continue ;; esac
+    sel_has "$name" || continue
+    case "$kind" in
+      apt)
+        APT_PKGS="$APT_PKGS $value"
+        ;;
+      deb)
+        out="$TD/$name.deb"
+        curl -fsSL --retry 3 -L -o "$out" "$value" || { echo "::error::$name 下载失败: $value"; exit 1; }
+        if [ -n "${sha:-}" ] && [ "$sha" != "-" ]; then
+          echo "$sha  $out" | sha256sum -c - || { echo "::error::$name sha256 不匹配"; exit 1; }
+        fi
+        echo "| $name | $group | deb | $(numfmt --to=iec "$(stat -c%s "$out")") | $(sha256sum "$out" | cut -c1-12) |" >> "$W/third-list.txt"
+        ;;
+      ext)
+        ;; # 扩展在下面单独处理（要解包，不能跟着 deb 一起 dpkg -i）
+    esac
+  done < "$LOCK"
+
   if [ -n "$APT_PKGS" ]; then
+    say "apt 来源:$APT_PKGS"
     sudo chroot "$R" $CH $APT install $APT_PKGS >>"$W/apt.log" 2>&1 \
       || { echo '::error::第三方 apt 包安装失败'; tail -30 "$W/apt.log"; exit 1; }
   fi
 
-  TD="$W/third"; mkdir -p "$TD"; : > "$TD/list.txt"
-  while IFS=$'\t' read -r name kind url sha; do
-    case "$name" in ''|'#'*) continue ;; esac
-    [ "$kind" = "deb" ] || continue
-    out="$TD/$name.deb"
-    curl -fsSL --retry 3 -L -o "$out" "$url" || { echo "::error::$name 下载失败: $url"; exit 1; }
-    if [ -n "${sha:-}" ] && [ "$sha" != "-" ]; then
-      echo "$sha  $out" | sha256sum -c - || { echo "::error::$name sha256 不匹配"; exit 1; }
+  if ls "$TD"/*.deb >/dev/null 2>&1; then
+    sudo mkdir -p "$R/tmp/third"
+    sudo cp "$TD"/*.deb "$R/tmp/third/"
+    mapfile -t TPKG < <(cd "$TD" && ls *.deb | sed 's|^|/tmp/third/|')
+    if ! sudo chroot "$R" $CH $APT install "${TPKG[@]}" >>"$W/apt.log" 2>&1; then
+      { echo; echo '## 第三方 deb 安装失败'; echo '```'; tail -50 "$W/apt.log"; echo '```'; } >> "$REPORT"
+      echo '::error::第三方 deb 安装失败'
+      exit 1
     fi
-    echo "$name $(stat -c%s "$out") $(sha256sum "$out" | cut -d' ' -f1)" >> "$TD/list.txt"
-  done < "$LOCK"
-
-  sudo mkdir -p "$R/tmp/third"
-  sudo cp "$TD"/*.deb "$R/tmp/third/"
-  mapfile -t TPKG < <(cd "$TD" && ls *.deb | sed 's|^|/tmp/third/|')
-  if ! sudo chroot "$R" $CH $APT install "${TPKG[@]}" >>"$W/apt.log" 2>&1; then
-    { echo; echo '## 第三方 deb 安装失败'; echo '```'; tail -50 "$W/apt.log"; echo '```'; } >> "$REPORT"
-    echo '::error::第三方 deb 安装失败'
-    exit 1
+    sudo rm -rf "$R/tmp/third"
   fi
-  sudo rm -rf "$R/tmp/third"
 
-  # 桌面扩展：剪贴板管理器
+  # 桌面扩展（kind=ext）：tar 包解到 check 指向的目录
   EX_DIR="$R/usr/share/gnome-shell/extensions"
   sudo mkdir -p "$EX_DIR"
-  curl -fsSL --retry 3 -o "$W/ext.tgz" \
-    "https://codeload.github.com/Tudmotu/gnome-shell-extension-clipboard-indicator/tar.gz/refs/heads/master" \
-    || { echo '::error::clipboard-indicator 下载失败'; exit 1; }
-  rm -rf "$W/ext" && mkdir -p "$W/ext" && tar -xzf "$W/ext.tgz" -C "$W/ext" --strip-components=1
-  sudo cp -a "$W/ext" "$EX_DIR/clipboard-indicator@tudmotu.com"
+  while IFS=$'\t' read -r name group kind value sha check; do
+    case "$name" in ''|'#'*) continue ;; esac
+    [ "$kind" = "ext" ] || continue
+    sel_has "$name" || continue
+    dest="${check#file:}"; dest="${dest%/metadata.json}"
+    curl -fsSL --retry 3 -L -o "$W/$name.tgz" "$value" || { echo "::error::$name 下载失败: $value"; exit 1; }
+    rm -rf "$W/$name.ext"; mkdir -p "$W/$name.ext"
+    tar -xzf "$W/$name.tgz" -C "$W/$name.ext" --strip-components=1
+    sudo rm -rf "$R$dest"
+    sudo cp -a "$W/$name.ext" "$R$dest"
+    echo "| $name | $group | ext | $(du -sh "$W/$name.ext" | cut -f1) | - |" >> "$W/third-list.txt"
+  done < "$LOCK"
 
-  # PAD-OSK 与我们自己的 caihong-osk 功能重叠，停用后者
-  sudo rm -rf "$EX_DIR/caihong-osk@caihong.local"
+  # PAD-OSK 与 caihong-osk 功能重叠：只有选了 PAD-OSK 才停用旧的
+  if sel_has pad-osk; then
+    sudo rm -rf "$EX_DIR/caihong-osk@caihong.local"
+    say "PAD-OSK 已选 → 停用 caihong-osk"
+  else
+    say "PAD-OSK 未选 → 保留 caihong-osk"
+  fi
 
-  hdr "第三方"
-  cat "$TD/list.txt" >> "$REPORT"
+  hdr "第三方（本次选装）"
+  if [ -s "$W/third-list.txt" ]; then
+    rep "| 应用 | 分类 | 类型 | 大小 | sha256 |"
+    rep "| --- | --- | --- | --- | --- |"
+    cat "$W/third-list.txt" >> "$REPORT"
+  else
+    rep "（本次未选任何预装应用）"
+  fi
   endh
 ) || exit $?
 
@@ -391,8 +473,10 @@ EOS
 
   # 扩展默认启用：按实际装进系统的扩展生成，不在脚本里写死 UUID
   #   pad-osk 装了但默认不启用（和 GNOME 自带触摸键盘会双弹，留给用户自己开）
+  #   没装 pad-osk 时 caihong-osk 是唯一屏幕键盘，要留着启用
+  if sel_has pad-osk; then EXCL='^(caihong-osk|pad-osk)$'; else EXCL='^$'; fi
   EXTS=$(find "$R/usr/share/gnome-shell/extensions" -maxdepth 2 -name metadata.json -printf '%h\n' 2>/dev/null \
-         | xargs -r -n1 basename | grep -vE '^(caihong-osk|pad-osk)' | sed "s/.*/'&'/" | paste -sd, -)
+         | xargs -r -n1 basename | grep -vE "$EXCL" | sed "s/.*/'&'/" | paste -sd, -)
   sudo mkdir -p "$R/etc/dconf/db/local.d"
   {
     echo '[org/gnome/desktop/input-sources]'
@@ -437,10 +521,7 @@ EOS
   chk "无 pyqt6"                "! sudo chroot $R env -i PATH=/usr/bin:/bin dpkg -l python3-pyqt6 | grep -q '^ii'"
   chk "控制中心 GUI"            "test -x $R/usr/local/bin/caihong-control-center-adw"
   chk "caihong-ctl 后端"        "test -x $R/usr/local/bin/caihong-ctl -o -x $R/usr/bin/caihong-ctl"
-  chk "caihong-osk 已移除"      "! test -d $R/usr/share/gnome-shell/extensions/caihong-osk@caihong.local"
-  chk "clipboard-indicator"     "test -f $R/usr/share/gnome-shell/extensions/clipboard-indicator@tudmotu.com/metadata.json"
   chk "扩展管理器"               "test -x $R/usr/bin/extension-manager"
-  chk "PAD-OSK"                 "sudo chroot $R env -i PATH=/usr/bin:/bin dpkg -l pad-osk | grep -q '^ii'"
   chk "gdebi（双击 deb）"        "test -f $R/usr/share/applications/gdebi.desktop -a -x $R/usr/bin/gdebi-gtk"
   chk "默认中文 locale"          "grep -q '^LANG=zh_CN.UTF-8' $R/etc/default/locale"
   chk "时区上海"                 "grep -qx Asia/Shanghai $R/etc/timezone"
@@ -451,9 +532,30 @@ EOS
   # 元包依赖闭包：抓「我们摘了某个被 Depends 的包」这类事故（例如摘 libcamera 连带 gnome-snapshot）
   chk "依赖闭包完整"             "sudo chroot $R env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin apt-get check"
 
-  for p in ghostty micro code google-chrome-stable onlyoffice-desktopeditors; do
-    chk "已装 $p" "sudo chroot $R env -i PATH=/usr/bin:/bin dpkg -l $p | grep -q '^ii'"
+  # ISO 差额包（extra-pkgs.txt）：聚合断言，缺哪个写进报告
+  MISS_X=""
+  for p in $EXTRA_PKGS; do
+    sudo chroot "$R" env -i PATH=/usr/bin:/bin dpkg -l "$p" 2>/dev/null | grep -q '^ii' || MISS_X="$MISS_X $p"
   done
+  chk "ISO 差额包齐全（$(echo $EXTRA_PKGS | wc -w) 个）" "test -z '$MISS_X'"
+  [ -z "$MISS_X" ] || rep "差额包缺失:$MISS_X"
+
+  # 预装应用：按 lock 的 check 字段逐条断言，只查本次选中的
+  while IFS=$'\t' read -r a_name a_group a_kind a_value a_sha a_check; do
+    case "$a_name" in ''|'#'*) continue ;; esac
+    sel_has "$a_name" || continue
+    case "$a_check" in
+      dpkg:*) chk "应用 $a_name" "sudo chroot $R env -i PATH=/usr/bin:/bin dpkg -l ${a_check#dpkg:} | grep -q '^ii'" ;;
+      file:*) chk "应用 $a_name" "test -f $R${a_check#file:}" ;;
+    esac
+  done < "$LOCK"
+
+  # 只有选了 PAD-OSK 才要求 caihong-osk 被移除；没选则要求它还在
+  if sel_has pad-osk; then
+    chk "caihong-osk 已移除" "! test -d $R/usr/share/gnome-shell/extensions/caihong-osk@caihong.local"
+  else
+    chk "caihong-osk 保留"   "test -d $R/usr/share/gnome-shell/extensions/caihong-osk@caihong.local"
+  fi
 
   { echo; echo '## 树内事实'; echo '```'
     echo "gnome-shell: $(sudo chroot "$R" env -i PATH=/usr/bin:/bin gnome-shell --version 2>/dev/null || echo '?')"
