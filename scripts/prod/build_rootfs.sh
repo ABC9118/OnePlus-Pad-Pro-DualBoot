@@ -149,10 +149,13 @@ case "$VARIANT" in
     cat > "$HOOK" <<EOS
 set -euo pipefail
 R="/var/cache/ubuntu_kde_build"
-# 引擎在 [8/10] 已经 umount 掉 chroot 的 /proc /sys /dev，装应用前再挂回来
-for d in proc sys dev dev/pts; do mount --bind "/\$d" "\$R/\$d" 2>/dev/null || true; done
+# 引擎在 [8/10] 已经 umount 掉 chroot 的 /proc /sys；装应用前只把 proc/sys 挂回去。
+# ⚠ 绝不 bind 宿主 /dev：引擎为此专门给 chroot 造了静态 /dev（scripts/build_rootfs.sh
+#   46-49 行注释），bind 会让 chroot 里的 dpkg 经由它改坏宿主 /dev/null（#7 实锤：
+#   宿主 /dev/null 变 644，后续所有步骤 Permission denied）。
+for d in proc sys; do mount --bind "/\$d" "\$R/\$d" 2>/dev/null || true; done
 cleanup_hook() {
-  for d in dev/pts dev sys proc; do umount -lf "\$R/\$d" 2>/dev/null || true; done
+  for d in sys proc; do umount -lf "\$R/\$d" 2>/dev/null || true; done
 }
 trap cleanup_hook EXIT
 bash "$HERE/scripts/rename_user.sh" "\$R" "$USER_NAME"
