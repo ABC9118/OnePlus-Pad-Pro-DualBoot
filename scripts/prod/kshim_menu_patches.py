@@ -241,7 +241,7 @@ static int platform_select(uint64_t fdt, const char *const *names,''',
         /* caihong: 三段计时状态。idle_at/confirm_at 为 0 表示该段未激活。 */
         uint64_t idle_at = 0, confirm_at = 0;
         int confirm_index = -1;
-        int last_focus = (int)initial;
+        int last_focus = -2; /* -2 = 还没取过焦点，首帧只记下来，不算用户动过 */
         int banner_kind = -1;
         uint32_t banner_secs = UINT32_MAX;
         for (;;) {
@@ -262,12 +262,18 @@ static int platform_select(uint64_t fdt, const char *const *names,''',
          '''            int index = -1;
             {
                 int focus = kshim_lvgl_focused_index(&Lvgl);
-                /* 光标一变就重起 B 段计时，并取消未到期的 C 段。 */
-                if (focus != last_focus) {
+                /* 首帧焦点可能还没落到菜单上（-1），先记下来，不算交互。 */
+                if (last_focus == -2) {
+                    last_focus = focus;
+                } else if (focus != last_focus) {
+                    /* 光标一变就重起 B 段计时，并取消未到期的 C 段。 */
                     last_focus = focus;
                     confirm_at = 0;
                     confirm_index = -1;
-                    if (menu.timeout || idle_at) {
+                    if (page != &menu.pages[MENU_PAGE_MAIN]) {
+                        /* 子页没有自动启动，只把 B 段清掉 */
+                        idle_at = 0;
+                    } else if (menu.timeout || idle_at) {
                         menu.timeout = 0;
                         /* 不再用「交互即永久取消」：只把底栏倒计时归零，
                          * 由 B 段横幅接管提示。 */
@@ -298,7 +304,8 @@ static int platform_select(uint64_t fdt, const char *const *names,''',
                 *selected = menu.original_initial;
                 break;
             }''',
-         '''            if (idle_at != 0 && get_current_time() >= idle_at) {
+         '''            if (idle_at != 0 && page == &menu.pages[MENU_PAGE_MAIN] &&
+                get_current_time() >= idle_at) {
                 /* B 段：到点进高亮项；不是系统/模式就落默认镜像，绝不进子页。 */
                 int target = kshim_lvgl_focused_index(&Lvgl);
                 if (target < 0 || (size_t)target >= page->count ||
