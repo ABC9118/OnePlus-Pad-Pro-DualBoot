@@ -30,6 +30,11 @@ ROOT_PASS="${ROOT_PASS:-root}"
 INSTALL_SNAPS="${INSTALL_SNAPS:-true}"
 # 预装应用选择：all（默认）/ none / 组名 dev,office / 应用名 chrome,onlyoffice
 APPS="${APPS:-all}"
+# 桌面工具开关（workflow 的勾选框；关掉就不再装，断言也跳过）
+EXT_EXT_MGR="${EXT_EXT_MGR:-true}"
+EXT_GDEBI="${EXT_GDEBI:-true}"
+# 控制中心是否带「启动菜单」页（只改开机菜单默认项，不写分区）
+CC_SWITCH_PAGE="${CC_SWITCH_PAGE:-true}"
 
 W="${RUNNER_TEMP:-/tmp}/rootfs-base"
 R="$W/rootfs"
@@ -185,7 +190,12 @@ EOF
 # ---------------------------------------------------------------------------
 ( set -uo pipefail
   say "[4/12] 中文化与桌面组件"
-  sudo chroot "$R" $CH $APT install $LANG_PKGS $DESKTOP_EXTRA >>"$W/apt.log" 2>&1 \
+  # 桌面工具按勾选裁剪：DESKTOP_EXTRA 里两项可关，剩 ptyxis/meld 恒定
+  DE_PKGS="$DESKTOP_EXTRA"
+  [ "$EXT_EXT_MGR" = "true" ] || DE_PKGS=$(printf '%s' "$DE_PKGS" | tr ' ' '\n' | grep -vx 'gnome-shell-extension-manager' | tr '\n' ' ')
+  [ "$EXT_GDEBI" = "true" ]   || DE_PKGS=$(printf '%s' "$DE_PKGS" | tr ' ' '\n' | grep -vx 'gdebi' | tr '\n' ' ')
+  say "桌面工具: $DE_PKGS"
+  sudo chroot "$R" $CH $APT install $LANG_PKGS $DE_PKGS >>"$W/apt.log" 2>&1 \
     || { echo '::error::中文/桌面组件安装失败'; tail -30 "$W/apt.log"; exit 1; }
 
   printf 'zh_CN.UTF-8 UTF-8\nen_US.UTF-8 UTF-8\n' | sudo tee "$R/etc/locale.gen" >/dev/null
@@ -287,87 +297,18 @@ PYJSON
 ) || exit $?
 
 # ---------------------------------------------------------------------------
-# 7) 第三方应用
+# 7) 第三方应用（唯一实现在 scripts/prod/install_apps.sh，三条路线共用）
 # ---------------------------------------------------------------------------
 ( set -uo pipefail
   say "[7/12] 装第三方应用（APPS=$APPS）"
-  : > "$W/third-list.txt"
-  TD="$W/third"; rm -rf "$TD"; mkdir -p "$TD"
-
-  # 先按选择下载/收集：apt 包留给 apt 解析，deb 落盘并校验
-  APT_PKGS=""
-  while IFS=$'\t' read -r name group kind value sha check; do
-    case "$name" in ''|'#'*) continue ;; esac
-    sel_has "$name" || continue
-    case "$kind" in
-      apt)
-        APT_PKGS="$APT_PKGS $value"
-        ;;
-      deb)
-        out="$TD/$name.deb"
-        curl -fsSL --retry 3 -L -o "$out" "$value" || { echo "::error::$name 下载失败: $value"; exit 1; }
-        if [ -n "${sha:-}" ] && [ "$sha" != "-" ]; then
-          echo "$sha  $out" | sha256sum -c - || { echo "::error::$name sha256 不匹配"; exit 1; }
-        fi
-        echo "| $name | $group | deb | $(numfmt --to=iec "$(stat -c%s "$out")") | $(sha256sum "$out" | cut -c1-12) |" >> "$W/third-list.txt"
-        ;;
-      ext)
-        ;; # 扩展在下面单独处理（要解包，不能跟着 deb 一起 dpkg -i）
-    esac
-  done < "$LOCK"
-
-  if [ -n "$APT_PKGS" ]; then
-    say "apt 来源:$APT_PKGS"
-    sudo chroot "$R" $CH $APT install $APT_PKGS >>"$W/apt.log" 2>&1 \
-      || { echo '::error::第三方 apt 包安装失败'; tail -30 "$W/apt.log"; exit 1; }
-  fi
-
-  if ls "$TD"/*.deb >/dev/null 2>&1; then
-    sudo mkdir -p "$R/tmp/third"
-    sudo cp "$TD"/*.deb "$R/tmp/third/"
-    mapfile -t TPKG < <(cd "$TD" && ls *.deb | sed 's|^|/tmp/third/|')
-    if ! sudo chroot "$R" $CH $APT install "${TPKG[@]}" >>"$W/apt.log" 2>&1; then
-      { echo; echo '## 第三方 deb 安装失败'; echo '```'; tail -50 "$W/apt.log"; echo '```'; } >> "$REPORT"
-      echo '::error::第三方 deb 安装失败'
-      exit 1
-    fi
-    sudo rm -rf "$R/tmp/third"
-  fi
-
-  # 桌面扩展（kind=ext）：tar 包解到 check 指向的目录
-  EX_DIR="$R/usr/share/gnome-shell/extensions"
-  sudo mkdir -p "$EX_DIR"
-  while IFS=$'\t' read -r name group kind value sha check; do
-    case "$name" in ''|'#'*) continue ;; esac
-    [ "$kind" = "ext" ] || continue
-    sel_has "$name" || continue
-    dest="${check#file:}"; dest="${dest%/metadata.json}"
-    curl -fsSL --retry 3 -L -o "$W/$name.tgz" "$value" || { echo "::error::$name 下载失败: $value"; exit 1; }
-    rm -rf "$W/$name.ext"; mkdir -p "$W/$name.ext"
-    tar -xzf "$W/$name.tgz" -C "$W/$name.ext" --strip-components=1
-    sudo rm -rf "$R$dest"
-    sudo cp -a "$W/$name.ext" "$R$dest"
-    echo "| $name | $group | ext | $(du -sh "$W/$name.ext" | cut -f1) | - |" >> "$W/third-list.txt"
-  done < "$LOCK"
-
-  # PAD-OSK 与 caihong-osk 功能重叠：只有选了 PAD-OSK 才停用旧的
-  if sel_has pad-osk; then
-    sudo rm -rf "$EX_DIR/caihong-osk@caihong.local"
-    say "PAD-OSK 已选 → 停用 caihong-osk"
-  else
-    say "PAD-OSK 未选 → 保留 caihong-osk"
-  fi
-
-  hdr "第三方（本次选装）"
-  if [ -s "$W/third-list.txt" ]; then
-    rep "| 应用 | 分类 | 类型 | 大小 | sha256 |"
-    rep "| --- | --- | --- | --- | --- |"
-    cat "$W/third-list.txt" >> "$REPORT"
-  else
-    rep "（本次未选任何预装应用）"
-  fi
-  endh
+  APPS="$APPS" ROOTFS="$R" REPORT="$REPORT" RUNNER_TEMP="$W" \
+    SKIP_EXT=false \
+    BROWSER_FALLBACK=true \
+    WITH_EXT_MGR="$EXT_EXT_MGR" WITH_GDEBI="$EXT_GDEBI" \
+    APT_LISTS_READY=true \
+    bash "$HERE/scripts/prod/install_apps.sh" || exit $?
 ) || exit $?
+
 
 # ---------------------------------------------------------------------------
 # 8) snap（App Center 等）：下载 .snap 落盘，首启离线安装
@@ -463,6 +404,10 @@ EOS
   sudo truncate -s 0 "$R/etc/machine-id"
   printf 'PARTLABEL=linux / ext4 defaults 0 1\n' | sudo tee "$R/etc/fstab" >/dev/null
 
+  # 功能开关：控制中心读这个文件决定是否显示「启动菜单」页（只改开机菜单默认项，不写分区）
+  sudo mkdir -p "$R/etc/caihong"
+  printf '{"switch_page": %s}\n' "$CC_SWITCH_PAGE" | sudo tee "$R/etc/caihong/features.json" >/dev/null
+
   if ! grep -q "^$USER_NAME:" "$R/etc/passwd"; then
     sudo chroot "$R" $CH useradd -m -u 1000 -s /bin/bash \
       -G sudo,video,render,audio,input,bluetooth,netdev,plugdev,adm "$USER_NAME" >>"$W/apt.log" 2>&1 \
@@ -521,8 +466,12 @@ EOS
   chk "无 pyqt6"                "! sudo chroot $R env -i PATH=/usr/bin:/bin dpkg -l python3-pyqt6 | grep -q '^ii'"
   chk "控制中心 GUI"            "test -x $R/usr/local/bin/caihong-control-center-adw"
   chk "caihong-ctl 后端"        "test -x $R/usr/local/bin/caihong-ctl -o -x $R/usr/bin/caihong-ctl"
-  chk "扩展管理器"               "test -x $R/usr/bin/extension-manager"
-  chk "gdebi（双击 deb）"        "test -f $R/usr/share/applications/gdebi.desktop -a -x $R/usr/bin/gdebi-gtk"
+  [ "$EXT_EXT_MGR" = "true" ] && chk "扩展管理器" "test -x $R/usr/bin/extension-manager"
+  [ "$EXT_GDEBI" = "true" ]   && chk "gdebi（双击 deb）" "test -f $R/usr/share/applications/gdebi.desktop -a -x $R/usr/bin/gdebi-gtk"
+  # 浏览器是硬需求：firefox 被显式排除、26.04 只剩 snap 壳，没勾 Chrome 时由
+  # install_apps.sh 装 epiphany-browser 兜底，这里只要求「至少有一个」
+  chk "图形浏览器（chrome 或兜底）" "test -x $R/usr/bin/google-chrome -o -x $R/usr/bin/chromium -o -x $R/usr/bin/epiphany -o -x $R/usr/bin/firefox"
+  chk "功能开关 features.json" "test -s $R/etc/caihong/features.json"
   chk "默认中文 locale"          "grep -q '^LANG=zh_CN.UTF-8' $R/etc/default/locale"
   chk "时区上海"                 "grep -qx Asia/Shanghai $R/etc/timezone"
   chk "账户 uid 1000"            "grep -q ^$USER_NAME:x:1000: $R/etc/passwd"
