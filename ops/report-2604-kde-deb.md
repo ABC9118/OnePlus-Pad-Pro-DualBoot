@@ -10,29 +10,17 @@ deb tag  : <latest>
 ```
 deb tag : apt-0.20261209.1（18 个）
 
-**中断**：第 149 行，命令 ，退出码 cat > "$HOOK" <<EOS
-set -euo pipefail
-R="/var/cache/ubuntu_kde_build"
-# 引擎在 [8/10] 已经 umount 掉 chroot 的 /proc /sys；装应用前只把 proc/sys 挂回去。
-# ⚠ 绝不 bind 宿主 /dev：引擎为此专门给 chroot 造了静态 /dev（scripts/build_rootfs.sh
-#   46-49 行注释），bind 会让 chroot 里的 dpkg 经由它改坏宿主 /dev/null（#7 实锤：
-#   宿主 /dev/null 变 644，后续所有步骤 Permission denied）。
-for d in proc sys; do mount --bind "/\$d" "\$R/\$d" 2>/dev/null || true; done
-cleanup_hook() {
-  for d in sys proc; do umount -lf "\$R/\$d" 2>/dev/null || true; done
-}
-trap cleanup_hook EXIT
-# 引擎在 [3/10]/[7/10] 把 resolv.conf 换成指向 /run/systemd/resolve 的软链（给成品镜像用），
-# 而 [8/10] 又 rm -rf $ROOTFS/run/*，软链到钩子这步已是死链——DNS 全挂
-# （#8 实锤：Temporary failure resolving 'ports.ubuntu.com'）。这里重新落回真文件。
-rm -f "\$R/etc/resolv.conf"
-cat /etc/resolv.conf > "\$R/etc/resolv.conf"
-bash "$HERE/scripts/rename_user.sh" "\$R" "$USER_NAME"
-printf '%s:%s\\nroot:%s\\n' "$USER_NAME" "$USER_PASS" "$ROOT_PASS" | chroot "\$R" chpasswd
-mkdir -p "\$R/etc/caihong"
-printf '{"switch_page": %s}\\n' "$CC_SWITCH_PAGE" > "\$R/etc/caihong/features.json"
-ROOTFS="\$R" APPS="$APPS" REPORT="$REPORT" SKIP_EXT=true BROWSER_FALLBACK=true   WITH_EXT_MGR=false WITH_GDEBI="${EXT_GDEBI:-true}" EXT_NONFATAL=true APT_LISTS_READY=true   bash "$HERE/scripts/prod/install_apps.sh"
-EOS
+| 应用 | 分类 | 类型 | 大小 | sha256 |
+| --- | --- | --- | --- | --- |
+| vscode | dev | deb | 247M | 1ac5614ca85e |
+| chrome | net | deb | 136M | 389039a64fe6 |
+| onlyoffice | office | deb | 260M | e176077c1797 |
+| flclash | net | deb | 36M | dbdd83d85d15 |
+| spark-store | store | deb | 82M | 00ea0647db30 |
+| pad-osk | input | deb | 1.5M | fec7392f4ea8 |
+sparse: 7.7G
 
-
-**中断**：第 1 行，命令 ，退出码 
+## 产物
+```
+-rw-r--r-- 1 root root 7.7G Dec  9 03:12 caihong-2604-kde-deb-rootfs.ext4.sparse.img
+```
