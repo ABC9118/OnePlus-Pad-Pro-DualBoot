@@ -264,7 +264,7 @@ static int platform_select(uint64_t fdt, const char *const *names,''',
         int last_focus = -2; /* -2 = 还没取过焦点，首帧只记下来，不算用户动过 */
         int banner_kind = -1;
         uint32_t banner_secs = UINT32_MAX;
-        int banner_lang = -1;
+        int banner_lang = -1; /* 语言 id；切语言后横幅要立刻重写 */
         for (;;) {
             menu_frame();''',
          '新增三段计时状态变量')
@@ -382,7 +382,9 @@ static int platform_select(uint64_t fdt, const char *const *names,''',
                     }
                 } else {
                     uint32_t secs = (uint32_t)((left_ms + 999U) / 1000U);
-                    int lang = (int)kshim_menu_active_language();
+                    /* 用现成的公共 getter：menu_locale.c 的 active_language 是 static，
+                     * 跨文件调不到（上一版就是这里挂了）。 */
+                    int lang = (int)kshim_menu_get_language();
                     /* 语言切了也要重写，否则横幅会停在旧语言直到下一秒 */
                     if (kind != banner_kind || secs != banner_secs || lang != banner_lang) {
                         char text[192];
