@@ -6,7 +6,7 @@
 
 | 脚本 | 命中数 | 管什么 |
 |---|---|---|
-| `scripts/prod/kshim_caihong_patches.py` | 63 处 | 设备适配：cmdline、按键、UFS、中文默认、页脚、board 识别等 |
+| `scripts/prod/kshim_caihong_patches.py` | 54 处 | 设备适配：cmdline、按键、UFS、中文默认、页脚、board 识别等 |
 | `scripts/prod/kshim_menu_patches.py` | 25 处 | 菜单层：模式识别、三段计时、方框、特殊模式文案与默认项 |
 
 两个脚本都逐处做「待替换文本必须唯一命中 1 次」断言，构建脚本再各自 grep「已落上（N 处）」做门禁；
@@ -89,7 +89,7 @@ B 段文案是 `mm:ss`（`kshim_menu_format_countdown_clock()`），A/C 段仍�
 
 ## 5. 真机验证清单
 
-刷完 05 的包（当前最新：`caihong-kshim-2026.12.09-r31-b15edac`，六件套）后，按这个顺序看
+刷完 05 的包（当前最新：`caihong-kshim-2026.12.09-r32-9ccc7f0`，六件套；菜单代码与 r31 相同）后，按这个顺序看
 （注意：在 §6 第一条修掉之前，普通开机可能也会被当成特殊模式，验证时以徽标实际值为准）：
 
 ```
@@ -121,4 +121,5 @@ adb reboot                                  # 3) 特殊模式下 3 秒应自动�
 | 2026-12-08 | 模式徽标 + 三段计时首版 |
 | 2026-12-09 | 倒计时收进标题栏下方方框；recovery/fastbootd 合并改名；特殊模式默认项重定向 + 3 秒；B 段改 mm:ss；切语言立即刷新 |
 | 2026-12-09 | 修构建：`platform.c` 误调 static 的 `kshim_menu_active_language()`（gnu2x 隐式声明=错误，run 48208647208 红），改用公共 `kshim_menu_get_language()`；run 48211078994 绿，产物 `caihong-kshim-2026.12.09-r31-b15edac` |
-| 2026-12-09 | 真机发现 reboot 误判（见 §6 第一条），白名单修法待推；r31 四点复验待做 |
+| 2026-12-09 | 真机发现 reboot 误判（见 §6 第一条），白名单修法待推；四点复验待做 |
+| 2026-12-09 | 产线 r32（`9ccc7f0`，内核 artifact 取件三态 guard，另一会话推送）：菜单代码不变，验证基准包更新为 r32 |

@@ -25,8 +25,10 @@
 
 ## 状态速览（2026-12-09）
 
-- **05 产线：绿。** 最新 run `48211078994`（commit `b15edac`）Success，产物
-  `caihong-kshim-2026.12.09-r31-b15edac`。中间 `48208647208` 红过一次：
+- **05 产线：绿。** 最新 run `48223247088`（commit `9ccc7f0`）Success，产物
+  `caihong-kshim-2026.12.09-r32-9ccc7f0`；`9ccc7f0` 是并行会话补传的内核 artifact
+  取件三态 guard（显式 run id > 本地已有 artifact > 最近成功 run），菜单补丁与 r31 相同。
+  上一轮 `48211078994`（`b15edac`，r31）同样绿。中间 `48208647208` 红过一次：
   `platform.c` 调了 `menu_locale.c` 的 static 函数 `kshim_menu_active_language()`，
   `-std=gnu2x` 下隐式声明是错误；已改用公共的 `kshim_menu_get_language()` 修复。
 - **P2 分区：完成。** `userdata` 364.7 GiB / `linux` 92.1 GiB / `ARMADA_BOOT` 1024 MiB，
@@ -73,7 +75,7 @@ adb shell su -c 'tr -d "\0" < /proc/bootloader_log' | tr ' ' '\n' | grep -i 'mod
 - 内核 `.config` 核对：`CONFIG_EXT4_FS`、触摸/显示驱动 `=y`/`=m`；
 - 从菜单选 Ubuntu 真实起一次，验收单见 `docs/P4_ACCEPTANCE.md`。
 
-### 3. r31 包真机复验四点（`caihong-kshim-2026.12.09-r31-b15edac`）
+### 3. r32 包真机复验四点（`caihong-kshim-2026.12.09-r32-9ccc7f0`，菜单代码同 r31）
 
 1. recovery 下第一条是否显示 `Recovery / Fastbootd` + 恢复流程描述；
 2. 特殊模式 3 秒是否自动进 recovery（手感是否合适）；
