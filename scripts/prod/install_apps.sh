@@ -51,6 +51,7 @@ apt_in() { $SUDO chroot "$R" $CH $APT "$@" >>"$W/apt.log" 2>&1; }
 # 网页上拿不到 Actions 日志时，apt 的真实 E: 行就是唯一线索：失败即落报告
 apt_fail_dump() {
   [ -s "$W/apt.log" ] || return 0
+  tail -30 "$W/apt.log" >&2 || true
   { echo; echo '## apt 失败日志（末尾 30 行）'; echo '```'; tail -30 "$W/apt.log"; echo '```'; } >> "$REPORT" 2>/dev/null || true
 }
 
