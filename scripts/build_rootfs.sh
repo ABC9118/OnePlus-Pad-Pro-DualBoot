@@ -914,6 +914,13 @@ if [ ! -c "$ROOTFS/dev/null" ]; then
 fi
 chmod 666 "$ROOTFS/dev/null" 2>/dev/null || true
 
+# 可选钩子：改名 / 设密码 / 预装应用 / 功能开关都必须落在 mkfs 之前
+# （在树里改；镜像一旦打出来就只能重刷）。调用方：scripts/prod/build_rootfs.sh
+if [ -n "${ROOTFS_POST_HOOK:-}" ]; then
+    echo "[hook] $ROOTFS_POST_HOOK"
+    ROOTFS="$ROOTFS" bash "$ROOTFS_POST_HOOK" || { echo "[FATAL] ROOTFS_POST_HOOK 失败，构建中止"; exit 1; }
+fi
+
 echo "[9/10] Packing ext4 Raw Image and Metadata-Hardened Sparse Image..."
 rm -f "$RAW_IMG" "$SPARSE_IMG"
 used_bytes=$(du -sx --block-size=1 "$ROOTFS" | awk 'NR == 1 { print $1 }')
