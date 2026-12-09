@@ -1,116 +1,170 @@
 #!/usr/bin/env bash
 # ============================================================================
-# 四条产线之四的落地脚本：把 dist/ 下的产物汇总成一个 Release。
+# 四条产线之四的落地脚本 v2：dist/ 汇总 → 压缩分卷 → 校验和 → 说明渲染 → 发版。
 #
-# 调用方（04-release.yml）只负责下载 artifact 到 dist/<kind>/，其余全在这里：
+# 调用方（04-release.yml）负责把各 artifact 下载到 dist/<kind>/，其余全在这里：
 #   1. 平坦化到 out/，同名即报错（两个桌面产出同名卷 = 分不清谁是谁）
-#   2. 单资产 1900M 上限（GitHub Release 2 GiB 硬限，超了必须分卷）
+#   2. rootfs 大文件统一处理：sparse 原图 → zstd 压缩；单文件 >1800M → .part-NN 分卷
+#      （GitHub Release 单文件 2 GiB 硬限，1800M 留了余量）
 #   3. 出 SHA256SUMS.release
-#   4. 写 RELEASE_NOTES.md（资产表 + 账号 + 刷机命令）
-#   5. 建/更新 release
+#   4. 按 scripts/prod/release-notes.template.md 渲染 RELEASE_NOTES.md
+#      （占位符 {{RELEASE_TITLE}}/{{NOTES_EXTRA}}/{{ASSET_TABLE}}/{{KSHIM_VER}}/{{USER_NAME}}）
+#   5. 建/更新 release（DRAFT=true 走草稿）
 #
 # 环境变量：
-#   RELEASE_TAG  必填，留空由调用方算
-#   USER_NAME    默认 ubuntu，只写进说明
-#   DIST         默认 dist；OUT 默认 out
-#   GH_TOKEN     建 release 需要
+#   RELEASE_TAG    必填，留空由调用方算
+#   RELEASE_TITLE  默认 Caihong <tag>
+#   NOTES_EXTRA    多行文本，追加在标题下（写「本次修了什么」）
+#   USER_NAME      默认 caihong，只写进说明
+#   DIST           默认 dist；OUT 默认 out；TEMPLATE 默认仓内模板
+#   DRAFT          true = 草稿 release
+#   GH_TOKEN       建 release 需要
 # ============================================================================
 set -euo pipefail
 
 RELEASE_TAG="${RELEASE_TAG:?RELEASE_TAG 必填}"
-USER_NAME="${USER_NAME:-ubuntu}"
+RELEASE_TITLE="${RELEASE_TITLE:-Caihong $RELEASE_TAG}"
+NOTES_EXTRA="${NOTES_EXTRA:-}"
+USER_NAME="${USER_NAME:-caihong}"
 DIST="${DIST:-dist}"
 OUT="${OUT:-out}"
+DRAFT="${DRAFT:-false}"
+TEMPLATE="${TEMPLATE:-scripts/prod/release-notes.template.md}"
+SPLIT_BYTES=$((1800 * 1024 * 1024))
+LIMIT_BYTES=$((1900 * 1024 * 1024))
 
-[ -d "$DIST" ] || { echo "::error::没有产物目录 $DIST"; exit 1; }
+die() { echo "::error::$*" >&2; exit 1; }
+
+[ -d "$DIST" ] || die "没有产物目录 $DIST"
+[ -f "$TEMPLATE" ] || die "缺说明模板 $TEMPLATE"
+command -v zstd    >/dev/null || die "缺 zstd"
+command -v python3 >/dev/null || die "缺 python3"
 
 # ---- 1) 平坦化 + 查重 ------------------------------------------------
 rm -rf "$OUT"; mkdir -p "$OUT"
 while IFS= read -r -d '' f; do
   b="$(basename "$f")"
   case "$b" in
-    SHA256SUMS*|RELEASE_NOTES.md|BOOT-INFO.txt) continue ;;
+    SHA256SUMS*|RELEASE_NOTES.md|BOOT-INFO.txt) continue ;;  # 工件自带的同名文件不进 release
   esac
   if [ -e "$OUT/$b" ]; then
-    echo "::error::资产重名：$b（来自 $f），两个桌面产出了同名文件，无法区分"
-    exit 1
+    die "资产重名：$b（来自 $f），两个产线产出同名文件无法区分"
   fi
   cp "$f" "$OUT/$b"
 done < <(find "$DIST" -type f -print0)
-[ -n "$(ls -A "$OUT")" ] || { echo "::error::$OUT 里没有资产"; exit 1; }
+[ -n "$(ls -A "$OUT")" ] || die "$OUT 里没有资产"
 
-# ---- 2) 单资产体积上限 -----------------------------------------------
-BIG="$(find "$OUT" -maxdepth 1 -type f -size +1900M -print || true)"
+# ---- 2) rootfs 大文件：先压 zstd，再切 1800M 分卷 --------------------
+shopt -s nullglob
+for f in "$OUT"/caihong-*-rootfs*.ext4.sparse.img; do
+  echo "压缩：$(basename "$f")"
+  zstd -q -T0 -f --rm "$f"
+done
+for f in "$OUT"/caihong-*-rootfs*.zst; do
+  sz="$(stat -c %s "$f")"
+  if [ "$sz" -gt "$SPLIT_BYTES" ]; then
+    echo "分卷：$(basename "$f")（$((sz / 1024 / 1024)) MiB → part-00…）"
+    split -b "$SPLIT_BYTES" -d -a 2 "$f" "$f.part-"
+    rm -f "$f"
+  fi
+done
+shopt -u nullglob
+
+# ---- 3) 单资产体积红线 -----------------------------------------------
+BIG="$(find "$OUT" -maxdepth 1 -type f -size "+${LIMIT_BYTES}c" -print || true)"
 if [ -n "$BIG" ]; then
-  echo "::error::以下资产超过 1900M（GitHub Release 单文件 2 GiB 上限），必须先分卷："
+  echo "::error::以下资产超过 1900M（GitHub Release 单文件 2 GiB 上限）："
   echo "$BIG"
   exit 1
 fi
 
-# ---- 3) 校验和 -------------------------------------------------------
+# ---- 4) 校验和 -------------------------------------------------------
 ( cd "$OUT" && find . -maxdepth 1 -type f ! -name 'RELEASE_NOTES.md' -print0 \
     | sort -z | xargs -0 sha256sum > SHA256SUMS.release )
 
-# ---- 4) 说明 ---------------------------------------------------------
-{
-  echo "# $RELEASE_TAG"
-  echo
-  echo "一加平板 Pro（caihong / OPD2404 / SM8650）四产线汇总构建："
-  echo "01 rootfs（GNOME，可选 KDE）+ 02 boot（boot.img）+ 03 APK。"
-  echo
-  echo "## 资产"
-  echo
-  echo "| 文件 | 用途 |"
-  echo "| --- | --- |"
-  for f in "$OUT"/caihong-ubuntu26-gnome-rootfs*.part-*; do
-    [ -e "$f" ] || continue
-    printf '| `%s` | GNOME rootfs 分卷（zstd） |\n' "$(basename "$f")"
-  done
-  for f in "$OUT"/caihong-ubuntu26-rootfs*.part-*; do
-    [ -e "$f" ] || continue
-    printf '| `%s` | KDE rootfs 分卷（zstd） |\n' "$(basename "$f")"
-  done
-  if [ -e "$OUT/caihong-boot-linux.img" ]; then
-    echo '| `caihong-boot-linux.img` | Android boot v2（内核 + dtb，header_version=2） |'
-  fi
-  for f in "$OUT"/CaihongSwitcher-*.apk; do
-    [ -e "$f" ] || continue
-    printf '| `%s` | 双系统切换 APK |\n' "$(basename "$f")"
-  done
-  echo '| `SHA256SUMS.release` | 以上全部资产的校验和 |'
-  echo
-  echo "## 账号"
-  echo
-  printf -- '- 普通用户：`%s`\n' "$USER_NAME"
-  echo "- 密码在构建时指定，不写进说明。"
-  echo
-  echo "## 刷机"
-  echo
-  echo "分卷先 cat 再解压，直接写 linux 分区："
-  echo
-  echo '```'
-  echo 'cat caihong-ubuntu26-gnome-rootfs.ext4.sparse.img.zst.part-* \'
-  echo '  | zstd -d \'
-  echo '  | sudo dd of=/dev/block/by-name/linux bs=4M'
-  echo '```'
-  echo
-  echo '校验：`sha256sum -c SHA256SUMS.release`。'
-  echo
-  echo "构建来源：${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}"
-} > "$OUT/RELEASE_NOTES.md"
+# ---- 5) kshim 版本号（从 boot_kshim-<VER>.img 提取）------------------
+KSHIM_VER=""
+for f in "$OUT"/boot_kshim-*.img; do
+  [ -e "$f" ] || continue
+  b="$(basename "$f")"
+  KSHIM_VER="${b#boot_kshim-}"
+  KSHIM_VER="${KSHIM_VER%.img}"
+  break
+done
+
+# ---- 6) 说明渲染 ------------------------------------------------------
+export NOTES_EXTRA
+python3 - "$OUT" "$TEMPLATE" "$RELEASE_TAG" "$RELEASE_TITLE" "$KSHIM_VER" "$USER_NAME" <<'PYEOF'
+import glob
+import os
+import sys
+
+out, template, tag, title, kshim_ver, user = sys.argv[1:7]
+notes_extra = os.environ.get("NOTES_EXTRA", "").strip()
+
+rows = []
+covered = set()
+def add(pattern, desc):
+    for p in sorted(glob.glob(os.path.join(out, pattern))):
+        name = os.path.basename(p)
+        rows.append((name, desc))
+        covered.add(name)
+
+add("boot_kshim-*.img",        "带 kShimC 中文启动菜单的 Android boot（刷 boot 分区）")
+add("ARMADA_BOOT-*.img",       "Linux 内核 + DTB 的 ext4 启动分区镜像（1 GiB）")
+add("caihong-*-rootfs*.part-*", "rootfs 切片（zstd 压缩 + Android sparse）")
+add("caihong-*-rootfs*.zst",   "rootfs 镜像（zstd 压缩 + Android sparse，未分卷）")
+add("CaihongSwitcher-*.apk",       "开机菜单遥控器（改默认项/语言/倒计时）")
+add("CaihongSwitcher-*.apk.sha256", "APK 校验文件")
+for name in sorted(os.listdir(out)):
+    if name in covered or name in ("RELEASE_NOTES.md", "SHA256SUMS.release"):
+        continue
+    rows.append((name, "其它资产"))
+
+if not any("rootfs" in n for n, _ in rows):
+    print("::warning::资产里没有任何 rootfs 切片", file=sys.stderr)
+
+table = "| 文件 | 说明 |\n| --- | --- |\n"
+if rows:
+    table += "\n".join("| `%s` | %s |" % (n, d) for n, d in rows)
+else:
+    table += "|（无）| |"
+
+text = open(template, encoding="utf-8").read()
+for key, val in (
+    ("{{RELEASE_TITLE}}", title or ("Caihong " + tag)),
+    ("{{NOTES_EXTRA}}", notes_extra),
+    ("{{ASSET_TABLE}}", table),
+    ("{{KSHIM_VER}}", kshim_ver or "<VER>"),
+    ("{{USER_NAME}}", user),
+):
+    text = text.replace(key, val)
+# NOTES_EXTRA 为空时清掉占位留下的空行堆叠
+if not notes_extra:
+    text = text.replace("# " + (title or ("Caihong " + tag)) + "\n\n\n",
+                        "# " + (title or ("Caihong " + tag)) + "\n\n")
+
+with open(os.path.join(out, "RELEASE_NOTES.md"), "w", encoding="utf-8") as fh:
+    fh.write(text)
+print("说明渲染完成（kshim 版本：%s，资产 %d 项）" % (kshim_ver or "无", len(rows)))
+PYEOF
 
 echo "--- 资产清单 ---"
 ls -lh "$OUT"
 
-# ---- 5) 发版 ---------------------------------------------------------
+# ---- 7) 发版 ---------------------------------------------------------
 mapfile -t ASSETS < <(find "$OUT" -maxdepth 1 -type f ! -name 'RELEASE_NOTES.md' -print | sort)
 if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
   echo "release $RELEASE_TAG 已存在，覆盖资产并改说明"
   gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
-  gh release edit "$RELEASE_TAG" --notes-file "$OUT/RELEASE_NOTES.md"
+  gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file "$OUT/RELEASE_NOTES.md"
 else
-  gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
-    --title "Caihong $RELEASE_TAG" \
-    --notes-file "$OUT/RELEASE_NOTES.md"
+  if [ "$DRAFT" = "true" ]; then
+    gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
+      --title "$RELEASE_TITLE" --notes-file "$OUT/RELEASE_NOTES.md" --draft
+  else
+    gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
+      --title "$RELEASE_TITLE" --notes-file "$OUT/RELEASE_NOTES.md"
+  fi
 fi
-echo "https://github.com/${GITHUB_REPOSITORY}/releases/tag/$RELEASE_TAG"
+echo "https://github.com/${GITHUB_REPOSITORY:-ABC9118/OnePlus-Pad-Pro-DualBoot}/releases/tag/$RELEASE_TAG"
